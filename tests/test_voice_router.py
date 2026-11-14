@@ -171,3 +171,56 @@ def describe_rows():
     from roleplay.core.voice.router import describe
 
     return describe()
+
+
+# ── 参数合并（与路由同属"这次算出什么"） ──
+
+
+def _svc(tmp_path, **overrides):
+    from roleplay.config import Settings
+    from roleplay.core.voice.service import VoiceService
+
+    base = dict(
+        tts_backend_enabled=True,
+        voice_data_dir=str(tmp_path / "voice"),
+        voice_engine="audio8",
+        voice_language="en",
+        voice_plan="audio8_clone",
+        voice_audio8_base_url="http://127.0.0.1:9",
+    )
+    base.update(overrides)
+    return VoiceService(Settings(**base))
+
+
+def test_volume_zero_is_silence_not_full_volume(tmp_path) -> None:
+    """回归：volume=0.0 是合法取值（静音），不能被 `or 1.0` 悄悄改成满音量。
+
+    这类"默认值兜底写错方向"的 bug 完全静默：用户把音量拉到 0，结果和拉到
+    100 一样响，只会怀疑滑块坏了。
+    """
+    params = _svc(tmp_path).resolve_params(overrides={"volume": 0.0})
+    assert params.volume == 0.0
+
+
+def test_speed_and_pitch_still_clamped(tmp_path) -> None:
+    """值域钳制不能因为拆函数而丢（越界值会直接进引擎参数）。"""
+    params = _svc(tmp_path).resolve_params(
+        overrides={"speed": 99, "pitch_hz": -999, "volume": 5}
+    )
+    assert params.speed == 2.0
+    assert params.pitch_hz == -50.0
+    assert params.volume == 1.0
+
+
+def test_sources_record_which_layer_won(tmp_path) -> None:
+    """面板要显示"这个值哪来的"：三层优先级必须如实记录来源。"""
+    svc = _svc(tmp_path)
+    prof = svc.profiles.save_profile(
+        {"name": "甲", "engine": "audio8", "params": {"speed": 1.1}}
+    )
+    svc.profiles.save_binding("bob", profile_id=prof["id"], overrides={"speed": 1.5})
+    params = svc.resolve_params(character_id="bob", overrides={"speed": 1.9})
+    assert params.speed == 1.9
+    assert params.sources["params"] == "本次请求"
+    # 去掉本次覆盖后，绑定覆盖应当赢回来
+    assert svc.resolve_params(character_id="bob").sources["params"] == "角色绑定覆盖"

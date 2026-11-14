@@ -407,76 +407,39 @@ class VoiceService:
         binding, profile = self._profile_for(character_id)
         req = {k: v for k, v in (overrides or {}).items() if v is not None}
 
-        # --- 引擎（规则表，唯一出口）---
+        # 引擎：规则表（唯一出口，见 router.ROUTE_RULES）
         decision = self.route(engine=engine, character_id=character_id)
         eng = decision.engine
         sources["engine"] = decision.source
 
-        # --- 语言 ---
-        # 三层来源都要收窄：面板传 "zh" 而允许集合只有 en 时，
-        # 不能"记下 zh 然后下面按 zh 选音色"，否则 Edge 会挑中文音色去念英文文本。
-        allowed_langs = allowed_languages(s)
-        lang = (language or "").strip().lower()
-        if lang in allowed_langs:
-            sources["language"] = "本次请求"
-        elif profile and str(profile.get("language") or "") in allowed_langs:
-            lang = str(profile["language"])
-            sources["language"] = "角色档案"
-        else:
-            lang = self.effective_language()
-            sources["language"] = "全局默认"
-            if (language or "").strip() and (language or "").strip().lower() not in allowed_langs:
-                sources["language"] = f"本次请求 {language!r} 未启用，已改用 {lang}"
-
-        # --- 音色 ---
-        # 判断用 eng（最终生效引擎）而不是 plan.engine：方案是 audio8 但本次显式
-        # 要 Edge 时，按 plan 判会留下空 voice_id，Edge 便退回自己的默认音色
-        # （中文女声）去念英文，听起来像换了个人，参数面上还看不出问题。
-        voice_id = ""
-        if req.get("voice_id"):
-            voice_id, sources["voice_id"] = str(req["voice_id"]), "本次请求"
-        elif profile and profile.get("voice_id"):
-            voice_id, sources["voice_id"] = str(profile["voice_id"]), "角色档案"
-        elif eng == ENGINE_EDGE and lang == "zh":
-            voice_id = self.voice.edge.default_voice_zh
-            sources["voice_id"] = "全局默认"
-        elif eng == ENGINE_EDGE and lang == "en":
-            voice_id = self.voice.edge.default_voice_en
-            sources["voice_id"] = "全局默认"
-        else:
-            sources["voice_id"] = "引擎默认"
-
-        # --- 数值参数：档案 → 绑定覆盖 → 本次覆盖 ---
-        merged: dict[str, Any] = {}
-        merged.update(profile.get("params") or {} if profile else {})
-        if profile and profile.get("params"):
-            sources["params"] = "角色档案"
-        merged.update((binding or {}).get("overrides") or {})
-        if binding and binding.get("overrides"):
-            sources["params"] = "角色绑定覆盖"
-        merged.update(normalize_params(req))
-        if normalize_params(req):
-            sources["params"] = "本次请求"
-
-        # --- 参考音频（克隆）---
+        lang = self._resolve_language(requested=language, profile=profile, sources=sources)
+        voice_id = self._resolve_voice_id(
+            req=req, profile=profile, engine=eng, language=lang, sources=sources
+        )
+        merged = self._merge_numeric_params(
+            req=req, profile=profile, binding=binding, sources=sources
+        )
         reference_id, reference_path, reference_text = self._resolve_reference(
             req=req, plan=plan, profile=profile, sources=sources
         )
 
-        # 高级参数只保留引擎确实支持的键
+        # 高级参数只保留引擎确实支持的键。pitch/volume 是 Edge 专属，
+        # Audio8 传了也不会生效，故不进 extra——不给"动了没反应"的假控件。
         allowed = set(audio8_supported_params(s)) if eng == ENGINE_AUDIO8 else set()
         extra = {k: v for k, v in merged.items() if k in allowed}
-        # pitch/volume 是 Edge 专属；Audio8 传了也不会生效，故不进 extra
         speed = float(merged.get("speed", 1.0) or 1.0)
         pitch_hz = float(merged.get("pitch_hz", 0.0) or 0.0)
-        volume = float(merged.get("volume", 1.0))
-        if volume is None:
-            volume = 1.0
+        # 注意：不能写 `or 1.0`——volume=0.0 是"静音"这个合法取值，
+        # `0.0 or 1.0` 会把它悄悄改成满音量。只对 None 兜底。
+        raw_volume = merged.get("volume", 1.0)
+        volume = 1.0 if raw_volume is None else float(raw_volume)
 
         return EffectiveParams(
             engine=eng,
             language=lang,
             voice_id=voice_id,
+            # 值域钳制与 profiles.normalize_params 保持一致：
+            # 无论参数从哪条路径进来（本次请求/档案/绑定），落库前都收进同一范围。
             speed=max(0.5, min(2.0, speed)),
             pitch_hz=max(-50.0, min(50.0, pitch_hz)),
             volume=max(0.0, min(1.0, volume)),
@@ -490,6 +453,82 @@ class VoiceService:
             allow_synthesis=decision.allow_synthesis,
             route_rule=decision.rule,
         )
+
+    def _resolve_language(
+        self, *, requested: str, profile: dict | None, sources: dict[str, str]
+    ) -> str:
+        """语言三层来源都收窄到允许集合。
+
+        为什么必须收窄而不是"记下请求值、下面按它选音色"：面板传 "zh" 而允许
+        集合只有 en 时，Edge 会挑中文音色去念英文文本，听起来像"角色突然换了
+        个人"，而参数面上完全看不出问题。
+        """
+        allowed_langs = allowed_languages(self.settings)
+        lang = (requested or "").strip().lower()
+        if lang in allowed_langs:
+            sources["language"] = "本次请求"
+            return lang
+        if profile and str(profile.get("language") or "") in allowed_langs:
+            sources["language"] = "角色档案"
+            return str(profile["language"])
+        lang = self.effective_language()
+        sources["language"] = "全局默认"
+        if (requested or "").strip():
+            sources["language"] = f"本次请求 {requested!r} 未启用，已改用 {lang}"
+        return lang
+
+    def _resolve_voice_id(
+        self,
+        *,
+        req: dict[str, Any],
+        profile: dict | None,
+        engine: str,
+        language: str,
+        sources: dict[str, str],
+    ) -> str:
+        """音色名。
+
+        判断用 **最终生效引擎** 而不是 plan.engine：方案是 audio8 但本次显式要
+        Edge 时，按 plan 判会留下空 voice_id，Edge 便退回自己的默认音色（中文
+        女声）去念英文，听起来像换了个人。
+        """
+        if req.get("voice_id"):
+            sources["voice_id"] = "本次请求"
+            return str(req["voice_id"])
+        if profile and profile.get("voice_id"):
+            sources["voice_id"] = "角色档案"
+            return str(profile["voice_id"])
+        if engine == ENGINE_EDGE:
+            sources["voice_id"] = "全局默认"
+            return self.voice.edge.default_voice_for(language)
+        sources["voice_id"] = "引擎默认"
+        return ""
+
+    def _merge_numeric_params(
+        self,
+        *,
+        req: dict[str, Any],
+        profile: dict | None,
+        binding: dict | None,
+        sources: dict[str, str],
+    ) -> dict[str, Any]:
+        """数值参数：角色档案 → 绑定覆盖 → 本次覆盖（后者胜）。
+
+        三层的来源名会被写进 `sources`，面板靠它显示"这个语速是谁定的"——
+        少了这条，用户改了绑定没生效时只能靠猜。
+        """
+        merged: dict[str, Any] = {}
+        if profile and profile.get("params"):
+            merged.update(profile["params"])
+            sources["params"] = "角色档案"
+        if binding and binding.get("overrides"):
+            merged.update(binding["overrides"])
+            sources["params"] = "角色绑定覆盖"
+        mine = normalize_params(req)
+        if mine:
+            merged.update(mine)
+            sources["params"] = "本次请求"
+        return merged
 
     def _resolve_reference(
         self,
