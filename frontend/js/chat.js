@@ -1,3 +1,9 @@
+/* ⚠️ 已废弃（DEPRECATED）
+ * 本文件已被 frontend/js/domains/chat/ 下的 ES module 取代，
+ * 且三个 HTML 入口都已不再加载它。保留仅为便于对照历史实现与回滚，
+ * 请勿再修改此处逻辑——改动不会生效。
+ * 拆分对照表见 docs/refactor-2026/前端-模块化报告.md。
+ */
 /*
  * chat.js —— 聊天前端：自实现 SSE 解析，对接后端 /chat/stream。
  * 消费 event: chunk（流式文本）/ emotion（情绪→数字人 + 标签）/ done（追问）。
