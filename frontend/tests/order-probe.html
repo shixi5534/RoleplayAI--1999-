@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>order-probe</title></head>
+<body>
+<!-- 探测：经典 defer 脚本 与 module 脚本 混排时，是否严格按文档顺序执行 -->
+<script src="./__probe_a.js" defer></script>
+<script type="module" src="./__probe_b.js"></script>
+<script src="./__probe_c.js" defer></script>
+<script type="module" src="./__probe_d.js"></script>
+<script>
+  function report() {
+    var o = window.__order || [];
+    document.title = o.join(" > ");
+    var pre = document.createElement("pre");
+    pre.id = "result";
+    pre.textContent = o.join("\n");
+    document.body.appendChild(pre);
+  }
+  // module 可能在 DOMContentLoaded 之后才跑完，等一拍再报
+  window.addEventListener("DOMContentLoaded", function () { setTimeout(report, 300); });
+</script>
+</body></html>
+
