@@ -14,7 +14,7 @@ import math
 import time
 from typing import Iterable, List
 
-from ..rag.base import RetrievedChunk
+from ..types import RetrievedChunk
 from .vector_store import KnowledgeBase
 
 logger = logging.getLogger(__name__)

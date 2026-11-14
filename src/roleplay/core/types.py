@@ -16,6 +16,7 @@ knowledge / voice / persona / 编排器都在用它，导致"域依赖基础设�
 """
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Protocol, runtime_checkable
 
@@ -23,6 +24,7 @@ __all__ = [
     "RetrievedChunk",
     "RetrievalTraceEntry",
     "RetrievalResult",
+    "VectorStore",
     "VectorStorePort",
     "RetrieverPort",
     "RetrievalContext",
@@ -92,12 +94,46 @@ class RetrievalContext:
     language: str = ""
 
 
+class VectorStore(ABC):
+    """向量库抽象基类（**保留 ABC，不要改成 Protocol**）。
+
+    为什么此处是 ABC 而非 Protocol：
+    既有实现 `class KnowledgeBase(VectorStore)` 继承它，ABC 的 `@abstractmethod`
+    会在实例化时强制实现完整性检查。若改成 Protocol，继承会静默退化为普通类、
+    丢失抽象约束（实测：`_is_protocol` 为 False，缺方法也能实例化）。
+    abc 属于标准库，不违反本模块"零第三方依赖"的约束。
+
+    `VectorStorePort`（下方 Protocol）供只做类型标注的新代码使用，两者形状一致。
+    """
+
+    @abstractmethod
+    def add(self, texts: list[str], metadatas: list[dict] | None = None) -> None:
+        """写入文档（实现负责切分/嵌入）。"""
+
+    @abstractmethod
+    def search(
+        self,
+        query: str,
+        top_k: int = 3,
+        namespaces: Iterable[str] | None = None,
+        hybrid: bool = False,
+        hybrid_alpha: float = 0.45,
+        candidate_mult: int = 30,
+    ) -> list[RetrievedChunk]:
+        """返回与 query 最相关的 top_k 个片段（按相似度降序）。
+
+        hybrid / hybrid_alpha / candidate_mult 为混合重排参数，
+        由具体实现决定是否采纳（持久化 KnowledgeBase 采用稠密+BM25 混合重排）。
+        默认值须与 Settings.rag_hybrid_alpha / rag_hybrid_candidates 保持一致。
+        """
+
+
 @runtime_checkable
 class VectorStorePort(Protocol):
-    """向量库最小契约。与旧 `core.rag.base.VectorStore` (ABC) 形状一致。
+    """向量库最小契约（结构化类型，供类型标注）。
 
-    用 Protocol 而非 ABC：既有实现是继承 ABC 的，Protocol 允许它们不改继承关系
-    就满足契约（结构性匹配），迁移期可共存。
+    与 ABC `VectorStore` 形状一致。用 Protocol 便于对**已存在但不继承本体系**的
+    第三方实现做类型标注，无需它们改继承关系。
     """
 
     def add(self, texts: list[str], metadatas: list[dict] | None = None) -> None: ...

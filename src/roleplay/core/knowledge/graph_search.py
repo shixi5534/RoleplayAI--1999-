@@ -19,7 +19,7 @@ import logging
 import math
 import re
 
-from ...core.rag.base import RetrievedChunk
+from ..types import RetrievedChunk
 from .graph_ppr import hop_distance, personalized_pagerank
 from .graph_store import GraphStore, chunk_text_hash, norm_name
 

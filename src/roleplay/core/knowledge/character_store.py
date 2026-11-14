@@ -19,7 +19,7 @@ from typing import Any, List
 from ...config import Settings, get_settings
 from ..character_repo import DEFAULT_CARD_PATH
 from ..character_normalizer import normalize_card_texts
-from ..rag.base import VectorStore
+from ..types import VectorStore
 from ...models.character import CharacterCard
 
 logger = logging.getLogger(__name__)

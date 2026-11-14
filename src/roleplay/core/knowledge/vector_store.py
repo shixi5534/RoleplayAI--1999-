@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote, unquote
 
-from ..rag.base import RetrievedChunk, VectorStore
+from ..types import RetrievedChunk, VectorStore
 from .embedder import EmbedderPort
 
 logger = logging.getLogger(__name__)

@@ -28,7 +28,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from ...core.rag.base import RetrievedChunk  # 复用检索块结构，便于统一渲染
+from ..types import RetrievedChunk  # 复用检索块结构，便于统一渲染
 from .retrieval_trace import (
     CHANNEL_ORDER,
     ChannelSkipReason,

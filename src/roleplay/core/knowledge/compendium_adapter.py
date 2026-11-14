@@ -45,7 +45,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from ..rag.base import RetrievedChunk
+from ..types import RetrievedChunk
 
 logger = logging.getLogger(__name__)
 

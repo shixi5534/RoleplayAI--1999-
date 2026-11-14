@@ -24,7 +24,7 @@ import re
 import time
 from datetime import date, datetime
 
-from ..rag.base import RetrievedChunk
+from ..types import RetrievedChunk
 from .profile_models import (
     PROFILE_TYPE_LABELS,
     SYNONYM_CHECK_MIN_CONFIDENCE,
