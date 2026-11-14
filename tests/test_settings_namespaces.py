@@ -112,6 +112,15 @@ TRULY_DEAD = {
 }
 ALL_DEAD = SCRIPT_ONLY_DEAD | TRULY_DEAD
 
+#: Settings 字段总数的**当前**契约值。
+#: 这个数字刻意写死：它是"有人往全局配置里偷偷加字段"的唯一闸门。
+#: 变更史（每次变动都要在这里留一行，否则下一个人无从判断是笔误还是故意）：
+#:   218  2026-11-14 域视图建立时的基线（涉及面总图 §2 实测）
+#:   220  2026-11-14 语音域补口：+voice_queue_max_depth / +voice_segment_by_sentence
+#:        —— 这两个开关原先只在 core/voice/settings.py 里 getattr 读、Settings 无字段，
+#:        导致改 .env 完全无效（恒返回 8 / False）。补字段是修 bug，不是扩配置面。
+EXPECTED_FIELD_COUNT = 220
+
 
 @pytest.fixture(scope="module")
 def settings() -> Settings:
@@ -251,9 +260,9 @@ def test_every_settings_field_is_covered():
 
 def test_coverage_count_matches_source():
     """数量也要对得上，防止"覆盖了但多抄了不存在的东西"这类对冲错误。"""
-    assert len(Settings.model_fields) == 218
+    assert len(Settings.model_fields) == EXPECTED_FIELD_COUNT
     total = sum(len(v.field_names()) for v in VIEWS)
-    assert total == 218
+    assert total == EXPECTED_FIELD_COUNT
 
 
 def test_field_ownership_matches_spec():
@@ -366,7 +375,95 @@ def test_view_constraints_match_settings():
     assert not bad, f"约束与 Settings 不一致（域, 字段, 视图, 源）：{bad}"
 
 
-# ═══════════════ f) 原注释里的实测数据逐字存在 ═══════════════
+    def test_voice_settings_name_is_not_shadowed_by_config_view(self):
+        """`settings.voice` 是**扁平视图**，`core.voice.settings.VoiceSettings` 是**域快照**。
+
+        两者同名但是不同的东西：前者 1:1 镜像 Settings 字段（供域视图/测试用），
+        后者是语音域内部组装后的不可变快照（含嵌套 Audio8Settings / VoiceLimits）。
+        混淆的后果很具体：以为写了 `settings.voice.segment_by_sentence` 就改了域行为，
+        实际域读的是 `VoiceSettings.from_settings(...).segment_by_sentence`。
+        这条把两者的接缝钉住——域快照的这两个值必须逐字来自扁平配置。
+        """
+        from roleplay.core.voice.settings import VoiceSettings as VoiceDomainSettings
+
+        s = Settings()
+        flat = s.voice          # core/settings/ 的切片视图
+        domain = VoiceDomainSettings.from_settings(s)  # 语音域自己的快照
+        assert domain.limits.queue_max_depth == flat.voice_queue_max_depth
+        assert domain.segment_by_sentence == flat.voice_segment_by_sentence
+
+
+# ═══════════════ 语音域两个开关：env 必须真的能改到域行为 ═══════════════
+# 背景：这两个字段原先**不存在**于 Settings，域内用 `getattr(s, name, default)` 读，
+# 于是 `getattr` 恒返回默认值 8 / False ——「看起来可配、实际不可配」。
+# 这类 bug 极隐蔽：配置项在文档里、在 .env 里都写得出，就是不生效，且没有任何报错。
+# 因此下面三条不只验构造参数，而是验**整条链**：env → Settings → 域快照 → 消费者。
+@pytest.mark.parametrize(
+    "env_name,raw,expect_flat,expect_domain",
+    [
+        ("ROLEPLAY_VOICE_QUEUE_MAX_DEPTH", "3", 3, 3),
+        # 0 是合法值（"不排队"）：若实现写成 `int(x or 8)`，这里会红成 8
+        ("ROLEPLAY_VOICE_QUEUE_MAX_DEPTH", "0", 0, 0),
+        ("ROLEPLAY_VOICE_SEGMENT_BY_SENTENCE", "true", True, True),
+        ("ROLEPLAY_VOICE_SEGMENT_BY_SENTENCE", "false", False, False),
+    ],
+)
+def test_voice_switch_env_reaches_domain_snapshot(
+    monkeypatch, env_name, raw, expect_flat, expect_domain
+):
+    """设 .env 后 `get_settings().voice` 能读到新值 —— 不只是构造参数生效。"""
+    from roleplay.config import get_settings
+    from roleplay.core.voice.settings import VoiceSettings as VoiceDomainSettings
+
+    monkeypatch.setenv(env_name, raw)
+    get_settings.cache_clear()
+    try:
+        s = get_settings()  # 走真实 env 解析路径（不是手工 Settings(**kwargs)）
+        assert getattr(s, env_name.removeprefix("ROLEPLAY_").lower()) == expect_flat
+        assert getattr(s.voice, env_name.removeprefix("ROLEPLAY_").lower()) == expect_flat
+        domain = VoiceDomainSettings.from_settings(s)
+    finally:
+        get_settings.cache_clear()
+
+    if "QUEUE_MAX_DEPTH" in env_name:
+        assert domain.limits.queue_max_depth == expect_domain
+    else:
+        assert domain.segment_by_sentence == expect_domain
+
+
+def test_voice_switch_env_reaches_synthesis_queue(monkeypatch):
+    """端到端：env 里的排队深度必须真的变成 `SynthesisQueue.max_depth`。
+
+    只验到域快照还不够——快照对而消费者没接上，用户看到的仍是旧行为
+    （`max_depth` 决定背压阈值，写错等于 429 永远不触发或一上来就触发）。
+    """
+    from roleplay.config import Settings as _S
+    from roleplay.core.voice.service import VoiceService
+
+    monkeypatch.setenv("ROLEPLAY_VOICE_QUEUE_MAX_DEPTH", "3")
+    monkeypatch.setenv("ROLEPLAY_VOICE_DATA_DIR", str(_tmp_voice_dir()))
+    svc = VoiceService(_S())
+    assert svc.queue.max_depth == 3
+
+
+def test_voice_switches_reject_out_of_range():
+    """约束必须真生效：排队深度 <0 或 >64 应被 pydantic 拒（防手滑把内存当队列）。"""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(voice_queue_max_depth=-1)
+    with pytest.raises(ValidationError):
+        Settings(voice_queue_max_depth=65)
+
+
+def _tmp_voice_dir():
+    import tempfile
+    from pathlib import Path
+
+    return Path(tempfile.mkdtemp(prefix="voice_sw_"))
+
+
+# ═══════════════ 原注释里的实测数据逐字存在 ═══════════════
 # 抽的是 config.py 里最贵的几段实测结论。它们搬丢一个字，等于删掉当时的实验记录。
 _PRICED_COMMENTS = [
     # top_k：检索无判别力的实测（0.702 vs 0.695）

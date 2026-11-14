@@ -570,6 +570,61 @@ class TestVoiceCenterAPI:
                 assert resp.status_code == 503
                 assert resp.json()["retryable"] is True
 
+    def test_preview_returns_429_when_queue_full(self, tmp_path):
+        """⚠️ 队列满必须是 **429**，不是 503。
+
+        改动前的 bug：`QueueFullError` 挂了 `http_status_hint = 429`，但 API 层
+        两处（synthesize / preview）都硬编码 `503 if retryable else 400`，
+        于是提示位根本没人读 —— 队列满被回成"后端坏了"，前端会去重连/告警，
+        用户看到"服务异常"而不是"排队中，请稍候"。这条把那条链路钉死。
+
+        构造方式：把队列深度设为 0（= 不排队），再直接把唯一槽位标成"占用中"，
+        下一个请求必然撞背压。不用真合成是为了让用例稳定、不耗显存、不依赖网络。
+        """
+        with _SettingsScope(settings_for(tmp_path, voice_queue_max_depth=0)):
+            with TestClient(app) as client:
+                # 先打一次 capabilities 触发依赖解析，确保 app.state.voice_service 已装配
+                client.get("/voice/capabilities")
+                svc = client.app.state.voice_service
+                q = svc.queue
+                assert q.max_depth == 0, "voice_queue_max_depth=0 必须真的传到队列"
+
+                # 占住唯一槽位：inflight=1 且 depth>=0 时 _full() 为真
+                q._inflight = q.slots
+                try:
+                    resp = client.post(
+                        "/voice/preview", json={"text": "hello", "engine": "audio8"}
+                    )
+                finally:
+                    q._inflight = 0
+                assert resp.status_code == 429, (
+                    f"队列满应回 429，实际 {resp.status_code}；"
+                    "说明 http_status_hint 没被 API 层读取"
+                )
+                body = resp.json()
+                assert body["retryable"] is True
+                # 类别单独给出：前端据它选"排队中，请稍候"而不是"服务异常"
+                assert body["reason"] == "queue_full"
+                # 429 必须带 Retry-After，否则客户端只能盲目立刻重试
+                assert resp.headers.get("retry-after") == "5"
+
+    def test_error_mapping_ignores_hint_for_plain_errors(self, tmp_path):
+        """反向：普通引擎错误不受 hint 逻辑影响，仍是 503 / 400 二分。
+
+        防的是"为修 429 顺手把所有错误都改成 429"这类过度修正。
+        """
+        from roleplay.core.voice.engine import (
+            VoiceEngineError,
+            error_reason_for,
+            http_status_for,
+        )
+
+        assert http_status_for(VoiceEngineError("boom")) == 503
+        assert error_reason_for(VoiceEngineError("boom")) == "engine_error"
+        fatal = VoiceEngineError("bad param", retryable=False)
+        assert http_status_for(fatal) == 400
+        assert error_reason_for(fatal) == "invalid_request"
+
     def test_synthesize_text_too_long_400(self, tmp_path):
         with _SettingsScope(settings_for(tmp_path)):
             with TestClient(app) as client:

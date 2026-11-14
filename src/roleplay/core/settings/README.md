@@ -1,7 +1,7 @@
 # 配置域视图（命名空间层）
 
 > 建立日期：2026-11-14
-> 归属：218 个字段不变、env 加载面不变，只是给它们加一层按域的只读切片。
+> 归属：220 个字段（会话域 218 + 语音补口 2）不变、env 加载面不变，只是给它们加一层按域的只读切片。
 > 配套：[涉及面总图 §2 配置的真实结构](../../../../../docs/refactor-2026/涉及面总图_v1_2026-11-13.md) · `tests/test_settings_namespaces.py`
 
 ---
@@ -9,7 +9,7 @@
 ## 0. 一句话
 
 `roleplay.config.Settings` 仍是唯一的 env 加载面与唯一校验面；
-本包提供 7 个 **frozen dataclass 只读视图**，让"哪个域读哪些字段"从 218 个扁平名字里显形。
+本包提供 7 个 **frozen dataclass 只读视图**，让"哪个域读哪些字段"从 220 个扁平名字里显形。
 
 ```python
 s = get_settings()
@@ -31,7 +31,7 @@ s.retrieval.plot_fuse_k         # 一眼看出这是检索域的字段
 |---|---|
 | `roleplay.config` 的 fan-in（src 内直接 import 它的模块） | **25** |
 | `scripts/` 里 `import roleplay.config` 的脚本 | **72** |
-| Settings 字段总数 | **218** |
+| Settings 字段总数 | **220** |
 | 其中**只有 1 个模块读**的字段 | **162**（名义全局、实质域私有） |
 | 只有 2-3 个模块读 | 27 |
 | ≥4 个模块读（真正全局） | 7 |
@@ -193,7 +193,7 @@ top_k = get_settings().top_k           # 永久有效，语义完全相同
 |---|---|---|
 | a | 视图能构造，且**逐字段**等于源 Settings | `test_view_values_equal_source_settings`、`test_view_reflects_environment`（env→视图整链） |
 | b | 视图里没有别的域的字段 | `test_no_cross_domain_fields`、`test_views_are_disjoint`、`test_no_view_declares_phantom_field` |
-| c | 218 个字段全被覆盖 | `test_every_settings_field_is_covered`、`test_coverage_count_matches_source`、`test_field_ownership_matches_spec` |
+| c | 220 个字段全被覆盖 | `test_every_settings_field_is_covered`、`test_coverage_count_matches_source`、`test_field_ownership_matches_spec` |
 | d | 15 个零读者字段有明确 deprecated 标注 | `test_dead_fields_are_marked_deprecated`、`test_deprecated_marks_distinguish_script_readers` |
 | e | 默认值与 `ge/le/gt/lt` 约束逐字段一致 | `test_view_defaults_match_settings`、`test_view_constraints_match_settings` |
 | f | 原注释里的实测数据**逐字**存活 | `test_priced_comments_survived_the_move`、`test_no_comment_bulk_lost` |

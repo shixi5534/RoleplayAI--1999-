@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from ..core.knowledge.character_store import CharacterStore
 from ..core.voice.audio_probe import probe_audio
-from ..core.voice.engine import VoiceEngineError
+from ..core.voice.engine import VoiceEngineError, error_reason_for, http_status_for
 from ..core.voice.profiles import narrow_language, normalize_params
 from ..core.voice.service import VoiceService
 from .deps import get_character_store_dep, get_voice_service_dep
@@ -36,6 +36,20 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/voice", tags=["voice-center"])
 
 _MAX_REF_READ = 25 * 1024 * 1024
+
+
+def _error_headers(exc: VoiceEngineError) -> dict[str, str]:
+    """429 必须带 Retry-After：客户端据此退避，而不是立刻再点一次。
+
+    与 api/ratelimit.py 的做法一致（那里也是 429 + Retry-After）。给的值是
+    一个保守的"再来一次大概要等多久"：单卡串行 + 默认排队深度 8 时，
+    最坏等待 ≈ 8 × 单次推理（~5s）。这里给 5s 是因为客户端会在退避后重试，
+    给太大（40s）等于劝退用户——真正的"还剩多少"由 `/voice/capabilities.queue`
+    的 depth / avg_queue_wait_ms 提供，精确但不适合塞进响应头。
+    """
+    if http_status_for(exc) == 429:
+        return {"Retry-After": "5"}
+    return {}
 
 
 # ─────────────────────────── 请求模型 ───────────────────────────
@@ -320,8 +334,16 @@ async def synthesize(
     except VoiceEngineError as exc:
         logger.warning("声音中心合成失败：%s", exc)
         return JSONResponse(
-            status_code=503 if exc.retryable else 400,
-            content={"detail": str(exc), "retryable": bool(exc.retryable)},
+            # 状态码由异常自己声明（http_status_hint）：队列满 → 429 退避，
+            # 而不是笼统的 503"后端坏了"。见 core/voice/engine.http_status_for。
+            status_code=http_status_for(exc),
+            content={
+                "detail": str(exc),
+                "retryable": bool(exc.retryable),
+                # 让前端能区分"拥塞退避"与"故障重试"，不必靠 status 猜
+                "reason": error_reason_for(exc),
+            },
+            headers=_error_headers(exc),
         )
     except Exception as exc:  # noqa: BLE001
         logger.error("声音中心合成未预期异常：%s", exc)
@@ -384,8 +406,13 @@ async def preview(
         )
     except VoiceEngineError as exc:
         return JSONResponse(
-            status_code=503 if exc.retryable else 400,
-            content={"detail": str(exc), "retryable": bool(exc.retryable)},
+            status_code=http_status_for(exc),
+            content={
+                "detail": str(exc),
+                "retryable": bool(exc.retryable),
+                "reason": error_reason_for(exc),
+            },
+            headers=_error_headers(exc),
         )
     except Exception as exc:  # noqa: BLE001
         logger.error("声音中心试听失败：%s", exc)

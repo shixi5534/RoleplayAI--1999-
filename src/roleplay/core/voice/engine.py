@@ -46,11 +46,63 @@ class VoiceEngineError(RuntimeError):
     的子类，调用方原有的 `except RuntimeError` 全部继续生效。区分点在于
     `retryable`：网络/超时可回退到下一个引擎，参数错误回退也没用（换个引擎同样
     会拒），此时应直接把错误抛给用户而不是静静换成另一个音色。
+
+    关于 `http_status_hint`（**本次补口**）：
+    `retryable` 只能表达"能不能重试"，表达不了"该回哪个码"。语音域因此长期只有
+    503（可重试）/ 400（参数错）两档，而"队列已满"其实是 429（限流/拥塞）——
+    503 会被前端和用户读成"后端坏了"，触发重连/告警，而不是退避重试。
+    所以把提示位挂在异常类上，由 `http_status_for()` 统一读取：
+    子类只需声明 `http_status_hint = 429`，API 层不必 `isinstance` 判类。
+    默认 None = "没有特殊意见，按 retryable 走"（保持既有行为零回归）。
     """
+
+    #: 建议的 HTTP 状态码；None 表示按 `retryable` 推导（503 / 400）。
+    http_status_hint: int | None = None
+
+    #: 机器可读的失败类别（前端据此选提示文案，而不是猜 status 数字）。
+    #: 子类声明自己的值；None = 由 `retryable` 推导成 engine_error / invalid_request。
+    error_kind: str | None = None
 
     def __init__(self, message: str, *, retryable: bool = True) -> None:
         super().__init__(message)
         self.retryable = retryable
+
+
+def http_status_for(exc: VoiceEngineError) -> int:
+    """把语音域异常映射成 HTTP 状态码 —— **唯一实现**。
+
+    优先级刻意是 `hint` > `retryable`：
+    `retryable` 回答的是"换个时间再试有没有意义"，`hint` 回答的是"这次失败属于
+    哪一类"。"队列已满"两者都算重试有意义，但语义上是**拥塞（429）而不是故障（503）**，
+    前端据此退避（Retry-After）而不是弹"服务异常"。
+
+    为什么不做成"在 API 层 isinstance(QueueFullError)"：那样每加一种带特殊码的
+    异常都要改映射表，且 api/voice.py 与 api/voice_center.py 两份都要改
+    （两处硬编码 503 正是本次要修的 bug 的成因）。挂在类属性上，异常自己声明
+    自己的码，调用方零改动即可支持新类型（`QueueFullError.http_status_hint = 429`
+    就是这么加的）。
+
+    为什么 hint 允许覆盖 `retryable=False`：目前没有这种异常，但规则要一致——
+    只要异常明确声明了码就以它为准，避免"声明了却被 retryable 悄悄盖掉"。
+    """
+    hint = getattr(exc, "http_status_hint", None)
+    if isinstance(hint, int) and 400 <= hint <= 599:
+        return hint
+    return 503 if getattr(exc, "retryable", True) else 400
+
+
+def error_reason_for(exc: VoiceEngineError) -> str:
+    """机器可读的失败类别 —— 让前端不必靠 status 数字猜业务语义。
+
+    为什么与状态码分开：429 与 503 在"要不要退避"这件事上没法靠前端区分
+    （两者都该重试），但提示文案完全不同（"排队中，请稍候" vs "服务异常"）。
+    多这一格，前端就不必维护着一张"数字 → 文案"的表，也就不会在
+    状态码细化时集体失配。
+    """
+    kind = getattr(exc, "error_kind", None)
+    if isinstance(kind, str) and kind:
+        return kind
+    return "engine_error" if getattr(exc, "retryable", True) else "invalid_request"
 
 
 @dataclass(frozen=True)

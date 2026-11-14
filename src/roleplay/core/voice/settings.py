@@ -31,6 +31,32 @@ from .router import DEFAULT_PLAN_ID, VoicePlan, resolve_plan_value
 # 超长**拒绝**而不是静默截断：截断会让用户以为整段念完了，实际后半句消失。
 MAX_TEXT_CHARS = 5000
 
+# 排队深度上限的默认值（`Settings.voice_queue_max_depth` 的默认值与之一致）。
+# 单卡串行一次推理约 5~15s，8 条 ≈ 1~2 分钟积压；再深的排队没有用户会等。
+DEFAULT_QUEUE_MAX_DEPTH = 8
+
+# 句子级切分默认关：它是 TTFA 优化（总时长略增），须由基线证明正收益才打开。
+DEFAULT_SEGMENT_BY_SENTENCE = False
+
+_MISSING = object()
+
+
+def _read(settings: Any, name: str, default: Any) -> Any:
+    """读一个**已在 `Settings` 落地**的字段：字段缺失就抛错，绝不静默退回默认值。
+
+    `getattr(settings, name, default)` 是本项目反复点名的最坏模式：它把
+    "配置项被改名/删掉"变成"这个开关怎么不生效"，而且没有栈可查。
+    本函数只在 `settings is None`（手工构造视图：测试 / 脚本）时用 `default`，
+    其余情况**不带 default** 地读 —— 字段名对不上会当场 AttributeError。
+
+    为什么不用 `or` 兜底：`0` / `False` / 空串都是合法配置值。
+    `int(x or 8)` 会把用户显式设的 `0`（= 不排队）悄悄改成 8，
+    于是这个开关又「看起来可配、实际不可配」——正是本次要修的病。
+    """
+    if settings is None:
+        return default
+    return getattr(settings, name)
+
 
 @dataclass(frozen=True)
 class Audio8Settings:
@@ -96,7 +122,8 @@ class VoiceLimits:
     ref_max_sec: float = 60.0
     cache_max_bytes: int = 512 * 1024 * 1024
     # 单槽队列深度上限：超过就立刻拒绝（429），而不是让请求等 180 秒超时。
-    queue_max_depth: int = 8
+    # 0 是合法值（"不排队"：第二次连点立刻被拒，第一次仍能执行）。
+    queue_max_depth: int = DEFAULT_QUEUE_MAX_DEPTH
 
 
 @dataclass(frozen=True)
@@ -114,7 +141,7 @@ class VoiceSettings:
     limits: VoiceLimits = field(default_factory=VoiceLimits)
     # 句子级切分：默认关。它是"首音频提前"的优化（总时长略增），
     # 必须由基线数字证明是正收益才打开，所以默认不生效。
-    segment_by_sentence: bool = False
+    segment_by_sentence: bool = DEFAULT_SEGMENT_BY_SENTENCE
 
     @property
     def plan(self) -> VoicePlan:
@@ -128,8 +155,15 @@ class VoiceSettings:
     def from_settings(cls, settings: Settings | None = None) -> VoiceSettings:
         """从扁平 `Settings` 投影出域内视图。
 
-        全部用 `getattr(..., default)` 读：`Settings` 的字段集合由别人维护，
+        绝大多数字段仍用 `getattr(..., default)` 读：`Settings` 的字段集合由别人维护，
         这里漏一个默认值就会在"配置项被改名/删除"时静默崩掉整个语音域。
+
+        **例外（本轮补口）**：`voice_queue_max_depth` / `voice_segment_by_sentence`
+        这两个字段原本**不在** `Settings` 里，`getattr(..., 8)` 因而恒返回默认值——
+        表现为"改了 .env 完全无效"。现在字段已落地，改走 `_read()`：
+        在真实 `Settings` 上**不带默认值**地读，字段一旦被改名/删除会立刻
+        `AttributeError`，而不是又一次静默退回 8 / False。
+        这正是本包 docstring 与 test_settings_namespaces 反复强调的那个坑。
         """
         s = settings
         raw_engine = str(getattr(s, "voice_engine", ENGINE_EDGE) or ENGINE_EDGE)
@@ -189,18 +223,15 @@ class VoiceSettings:
                     getattr(s, "voice_cache_max_bytes", 512 * 1024 * 1024)
                     or 512 * 1024 * 1024
                 ),
-                # 队列深度上限：Settings 里暂时没有这个字段（本轮不改 config.py），
-                # 所以 getattr 目前恒返回默认值 8。真正的开关是构造参数
-                # （VoiceSettings(limits=VoiceLimits(queue_max_depth=N))），
-                # 这样将来把这个字段加进 Settings 时这里自动生效，不必再改一遍。
-                queue_max_depth=max(
-                    1, int(getattr(s, "voice_queue_max_depth", 8) or 8)
-                ),
+                # 队列深度上限：字段已在 Settings 落地，故**不带默认值**读（见 from_settings
+                # docstring）。0 是合法值（"不排队"），所以绝对不能写 `or 8`
+                # ——那会把用户显式设的 0 悄悄改成 8，等于这个开关又"动不了"。
+                queue_max_depth=max(0, int(_read(s, "voice_queue_max_depth", DEFAULT_QUEUE_MAX_DEPTH))),
             ),
-            # 同上：Settings 目前没有 voice_segment_by_sentence。
-            # 「切句必须可关」由构造参数保证（VoiceSettings(segment_by_sentence=False)
-            # 是默认值，SpeechPipeline 只在它为 True 时才切句）。
-            segment_by_sentence=bool(getattr(s, "voice_segment_by_sentence", False)),
+            # 同上：字段已落地，不带默认值读；0/False 是合法取值，不能用 `or` 兜底。
+            segment_by_sentence=bool(
+                _read(s, "voice_segment_by_sentence", DEFAULT_SEGMENT_BY_SENTENCE)
+            ),
         )
 
     def describe(self) -> dict[str, Any]:

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, Response
 
 from ..config import Settings, get_settings
 from ..core.voice import transcribe_audio
-from ..core.voice.engine import VoiceEngineError
+from ..core.voice.engine import VoiceEngineError, error_reason_for, http_status_for
 from ..core.voice.service import VoiceService
 from .deps import get_voice_service_dep
 from .ratelimit import rate_limit
@@ -147,11 +147,17 @@ async def tts_endpoint(
             overrides=overrides,
         )
     except VoiceEngineError as exc:
-        # 参数类错误是 400（换引擎也会同样错），可重试类按 503
+        # 状态码由异常自己声明（http_status_hint）：队列满 → 429，而不是
+        # 一律 503。原先这里与 voice_center 各写了一份 `400 if not retryable else 503`，
+        # 两份重复实现正是"提示位加了却没人读"的成因——现在统一走 http_status_for。
         logger.error("TTS 失败: %s", exc)
         return JSONResponse(
-            status_code=400 if not exc.retryable else 503,
-            content={"detail": str(exc), "retryable": bool(exc.retryable)},
+            status_code=http_status_for(exc),
+            content={
+                "detail": str(exc),
+                "retryable": bool(exc.retryable),
+                "reason": error_reason_for(exc),
+            },
         )
     except Exception as exc:  # noqa: BLE001
         logger.error("TTS 未预期异常: %s", exc)

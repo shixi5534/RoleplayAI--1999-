@@ -255,6 +255,14 @@ class SpeechPipeline:
 
         `is_stale(epoch)` 由调用方提供：pipeline 不拥有取消令牌，
         令牌的语义（面板点停止时自增）属于 VoiceService。
+
+        **关于 abandon（调用方提前放弃生成器）**：
+        SSE 断开、前端关页面、`async for` 提前 `break` 时，Python 会往生成器里抛
+        `GeneratorExit`。此时队列槽位由 `SynthesisQueue.submit` 自己的 finally 归还
+        （已验证 inflight/sem 都归零），但 `self.last_stats` 若只在函数尾部赋值，
+        就会**保留上一次调用的数字**——面板上表现为"排队耗时/三段耗时突然跳回上一句的"，
+        而且看起来毫无破绽（数字合理、来源真实）。所以用 try/finally 落盘：
+        中途放弃时至少 stats 反映"这次只出了几块"，`notes` 里写明是被放弃的。
         """
 
         def stale() -> bool:
@@ -270,78 +278,85 @@ class SpeechPipeline:
             )
         ]
         total = len(sentences)
-        for idx, sentence in enumerate(sentences):
-            if stale():
-                stats.cancelled = True
-                stats.notes.append("用户叫停")
-                break
-            chunk_started = time.monotonic()
+        try:
+            for idx, sentence in enumerate(sentences):
+                if stale():
+                    stats.cancelled = True
+                    stats.notes.append("用户叫停")
+                    break
+                chunk_started = time.monotonic()
+                # 原声优先：命中切片则零 GPU 直接返回
+                if prefer_clip and self._clip_fn is not None:
+                    clip = self._clip_fn(sentence)
+                    if clip is not None:
+                        stats.clip_hits += 1
+                        stats.chunks += 1
+                        elapsed_ms = int((time.monotonic() - chunk_started) * 1000)
+                        if stats.first_audio_ms == 0:
+                            stats.first_audio_ms = int((time.monotonic() - started) * 1000)
+                        yield AudioChunk(
+                            audio=clip.audio,
+                            media_type=clip.media_type,
+                            engine=clip.engine,
+                            voice_id=clip.voice_id,
+                            text=sentence,
+                            index=idx,
+                            total=total,
+                            source="clip",
+                            first_audio_ms=stats.first_audio_ms,
+                            # 原声库命中没有排队也没有推理，但记下总耗时便于对账
+                            synth_ms=elapsed_ms,
+                        )
+                        continue
 
-            # 原声优先：命中切片则零 GPU 直接返回
-            if prefer_clip and self._clip_fn is not None:
-                clip = self._clip_fn(sentence)
-                if clip is not None:
-                    stats.clip_hits += 1
-                    stats.chunks += 1
-                    elapsed_ms = int((time.monotonic() - chunk_started) * 1000)
-                    if stats.first_audio_ms == 0:
-                        stats.first_audio_ms = int((time.monotonic() - started) * 1000)
-                    yield AudioChunk(
-                        audio=clip.audio,
-                        media_type=clip.media_type,
-                        engine=clip.engine,
-                        voice_id=clip.voice_id,
-                        text=sentence,
-                        index=idx,
-                        total=total,
-                        source="clip",
-                        first_audio_ms=stats.first_audio_ms,
-                        # 原声库命中没有排队也没有推理，但记下总耗时便于对账
-                        synth_ms=elapsed_ms,
+                job = self._job(sentence)
+                t0 = time.monotonic()
+                try:
+                    result = await self._queue.submit(
+                        job,
+                        epoch=epoch,
+                        is_stale=is_stale or (lambda _e: False),
+                        work=lambda s=sentence: self._synth_fn(s),
                     )
-                    continue
-
-            job = self._job(sentence)
-            t0 = time.monotonic()
-            try:
-                result = await self._queue.submit(
-                    job,
-                    epoch=epoch,
-                    is_stale=is_stale or (lambda _e: False),
-                    work=lambda s=sentence: self._synth_fn(s),
+                except SynthesisCancelled:
+                    stats.cancelled = True
+                    stats.notes.append("用户叫停（排队中放弃）")
+                    break
+                except QueueFullError as exc:
+                    # 背压：立刻让调用方知道"在排队"，而不是等 180 秒超时
+                    stats.refused = True
+                    stats.notes.append(str(exc))
+                    break
+                wait_ms = int((time.monotonic() - t0) * 1000)
+                synth_ms = int(getattr(result, "elapsed_ms", 0) or 0)
+                # 排队耗时 = 总耗时 - 引擎自报推理耗时（引擎只统计自己那一段）
+                queue_wait_ms = max(0, wait_ms - synth_ms)
+                stats.queue_wait_ms += queue_wait_ms
+                stats.synth_ms += synth_ms
+                stats.chunks += 1
+                if stats.first_audio_ms == 0:
+                    stats.first_audio_ms = int((time.monotonic() - started) * 1000)
+                yield AudioChunk(
+                    audio=result.audio,
+                    media_type=result.media_type,
+                    engine=result.engine,
+                    voice_id=result.voice_id,
+                    text=sentence,
+                    index=idx,
+                    total=total,
+                    source="tts",
+                    queue_wait_ms=queue_wait_ms,
+                    synth_ms=synth_ms,
+                    first_audio_ms=stats.first_audio_ms,
+                    fallback=bool(getattr(result, "fallback", False)),
+                    fallback_reason=str(getattr(result, "fallback_reason", "") or ""),
                 )
-            except SynthesisCancelled:
-                stats.cancelled = True
-                stats.notes.append("用户叫停（排队中放弃）")
-                break
-            except QueueFullError as exc:
-                # 背压：立刻让调用方知道"在排队"，而不是等 180 秒超时
-                stats.refused = True
-                stats.notes.append(str(exc))
-                break
-            wait_ms = int((time.monotonic() - t0) * 1000)
-            synth_ms = int(getattr(result, "elapsed_ms", 0) or 0)
-            # 排队耗时 = 总耗时 - 引擎自报推理耗时（引擎只统计自己那一段）
-            queue_wait_ms = max(0, wait_ms - synth_ms)
-            stats.queue_wait_ms += queue_wait_ms
-            stats.synth_ms += synth_ms
-            stats.chunks += 1
-            if stats.first_audio_ms == 0:
-                stats.first_audio_ms = int((time.monotonic() - started) * 1000)
-            yield AudioChunk(
-                audio=result.audio,
-                media_type=result.media_type,
-                engine=result.engine,
-                voice_id=result.voice_id,
-                text=sentence,
-                index=idx,
-                total=total,
-                source="tts",
-                queue_wait_ms=queue_wait_ms,
-                synth_ms=synth_ms,
-                first_audio_ms=stats.first_audio_ms,
-                fallback=bool(getattr(result, "fallback", False)),
-                fallback_reason=str(getattr(result, "fallback_reason", "") or ""),
-            )
-        stats.total_ms = int((time.monotonic() - started) * 1000)
-        self.last_stats = stats
+        finally:
+            # 无论正常结束、break（叫停/背压）、还是调用方放弃生成器（GeneratorExit），
+            # 都要落盘一次真实打点。只在函数尾部赋值会让中断路径保留上一轮的陈旧数字。
+            stats.total_ms = int((time.monotonic() - started) * 1000)
+            if stats.chunks < total and not stats.notes:
+                # 出了几块就断了、且没有任何显式原因 → 调用方提前放弃（SSE 断开等）。
+                # 留痕而不是静默：否则面板会显示一个偏小的 total_ms，看不出是被中断的。
+                stats.notes.append(f"调用方提前结束（{stats.chunks}/{total} 段）")
+            self.last_stats = stats

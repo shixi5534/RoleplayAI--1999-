@@ -48,12 +48,15 @@ class QueueFullError(VoiceEngineError):
     "等一下再来"，落 503 可重试不会误导前端。
 
     为什么还带 `http_status_hint = 429`：语义上 429 更精确（限流/拥塞），
-    而 503 容易被读成"后端坏了"。API 层（不属本轮改动范围）将来可以按
-    `getattr(exc, "http_status_hint", None)` 单独映射成 429，**不需要改异常类型**
-    ——这正是把提示位挂在异常上而不是要求调用方 `isinstance` 判类的原因。
+    而 503 容易被读成"后端坏了"（会触发重连/告警，而不是退避）。
+    API 层通过 `engine.http_status_for()` 读这个提示位映射成 429，
+    **不需要改异常类型，也不需要调用方 isinstance 判类**
+    ——这正是把提示位挂在异常上而不是要求调用方判类的原因。
     """
 
     http_status_hint = 429
+    # 前端据此显示"排队中，请稍候"而不是"服务异常"
+    error_kind = "queue_full"
 
     def __init__(self, message: str) -> None:
         super().__init__(message, retryable=True)
@@ -67,6 +70,10 @@ class SynthesisCancelled(VoiceEngineError):
     `except VoiceEngineError` 映射成 400。换成一个独立的异常类型会让调用方
     意外收到 500——"用户点停止却弹出服务器错误"是最没必要的一种回归。
     """
+
+    # 400（按 retryable=False 推导）。类别单独标出来：用户主动停止不是"参数错误"，
+    # 前端不该弹"请求非法"，而应静默（用户自己点的）。
+    error_kind = "cancelled"
 
     def __init__(self, message: str = "已被用户停止") -> None:
         super().__init__(message, retryable=False)
@@ -250,9 +257,17 @@ class SynthesisQueue:
                 # （它的结果别人还要用）。
                 return await asyncio.shield(existing)
             finally:
-                self._waiters_by_fp[job.fingerprint] = max(
-                    1, self._waiters_by_fp.get(job.fingerprint, 1) - 1
-                )
+                # ⚠️ 不要写成 `max(1, ...)` 写回：owner 的 finally 已经 pop 掉这个键，
+                # 而合并者的 finally 往往在**之后**才执行——无条件写回会把键重新插进去，
+                # 于是每个曾被合并的指纹在进程生命周期内永久留下一条 `{fp: 1}`。
+                # 表现是长跑进程里这个 dict 只增不减（文本越长越多的正常使用场景下
+                # 就是内存泄漏）。只在键仍然存在时递减，否则什么都不做。
+                if job.fingerprint in self._waiters_by_fp:
+                    left = self._waiters_by_fp[job.fingerprint] - 1
+                    if left > 0:
+                        self._waiters_by_fp[job.fingerprint] = left
+                    else:
+                        self._waiters_by_fp.pop(job.fingerprint, None)
 
         # 闸 2：背压。
         if self._full():
