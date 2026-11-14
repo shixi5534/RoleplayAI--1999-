@@ -318,7 +318,12 @@
   <!-- 画布装饰层：白炽灯 + 飞蛾（纯装饰,失败静默,prefers-reduced-motion 时画静帧） -->
   <script src="./js/canvas-fx.js?v=6"></script>
   <script src="./js/live2d.js?v=12"></script>
-  <script src="./js/voice.js?v=7"></script>
+  <!-- 语音域（录音 STT / 合成 TTS / 方案切换）：模块化后走 domains/voice/index.js。
+       它同时把事件总线挂到 window.RoleplayEvents，供经典脚本订阅（见下）。 -->
+  <script type="module" src="./js/domains/voice/index.js?v=8"></script>
+  <!-- 语音→宠物 适配器（经典脚本）：订阅 voice:stt-result 后调用 RoleplayPet.onVoiceInput，
+       复现原 voice.js 里那句直接调用。必须排在语音模块之后。 -->
+  <script src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>
   <!-- 模型切换(本地 Ollama ↔ 云端):在 chat.js 之前加载,chat.js 依赖 window.RoleplayLLM。
        v?=3 → 模块化后走 domains/llm/index.js（ES module，浏览器原生，无需构建）。
        仍保留全局 window.RoleplayLLM 门面，经典脚本 chat.js 照旧可用。 -->

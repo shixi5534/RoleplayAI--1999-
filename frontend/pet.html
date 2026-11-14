@@ -172,7 +172,12 @@
   <script src="./assets/lib/spine-player.js?v=2"></script>
   <!-- P3：共享动作库 + 意图事件（Web 与桌面壳共用） -->
   <script src="./shared/pet-core.js?v=1"></script>
-  <script src="./js/voice.js?v=7"></script>
+  <!-- 语音域（pet.html 只需要录音/播放能力，不需要设置面板：
+       本页没有 #voice-panel-btn，模块据此跳过预制面板） -->
+  <script type="module" src="./js/domains/voice/index.js?v=8"></script>
+  <!-- 语音→宠物适配器：订阅 voice:stt-result 调 RoleplayPet.onVoiceInput。
+       原 voice.js 直接调 window.RoleplayPet，模块化后改事件，行为等价。 -->
+  <script src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>
   <!-- chat.js：宠物模式（data-mode=pet）下仅暴露 window.RoleplayChat，不做页面 DOM 绑定 -->
   <script src="./js/chat.js?v=9"></script>
   <!-- Spine 人偶适配器（window.RoleplaySpine，PetRenderer 接口） -->
