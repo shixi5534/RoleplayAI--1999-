@@ -36,10 +36,17 @@ class Rule:
     why: str
 
 
+# 共享算法层：纯标准库实现（分词/BM25/文本规范化/类型契约）。
+# 它们**不含业务规则、不读配置、不碰 IO**，是所有层的合法下游。
+# 单独成层而不是塞进 "core"，否则 models 依赖它们会被误判成 models→core 倒置。
+SHARED_ALGO = ("roleplay.core.types", "roleplay.core.text_algo", "roleplay.core.text_norm")
+
+
 def layer_of(mod: str) -> str:
     """模块名 → 逻辑层。顺序敏感：先匹配更具体的。"""
-    if mod == "roleplay.core.types" or mod.startswith("roleplay.core.types."):
-        return "types"
+    for shared in SHARED_ALGO:
+        if mod == shared or mod.startswith(shared + "."):
+            return "types"  # 统一归入最底层，与 types 同等地位
     if mod.startswith("roleplay.models"):
         return "models"
     if mod.startswith("compendium_rag"):

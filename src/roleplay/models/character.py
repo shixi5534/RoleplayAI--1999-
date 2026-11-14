@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 
 from .chat import EmotionLabel
-from ..core.character_normalizer import normalize_character_text
+from ..core.text_norm import normalize_character_text  # 纯文本标准化（共享算法层，非业务逻辑）
 
 logger = logging.getLogger(__name__)
 

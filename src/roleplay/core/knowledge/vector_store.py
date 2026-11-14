@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote, unquote
 
+from ..text_algo import BM25 as _BM25, CJK_RE as _CJK_RE, tokenize as _tokenize
 from ..types import RetrievedChunk, VectorStore
 from .embedder import EmbedderPort
 
@@ -84,81 +85,9 @@ def _cosine(a: list[float], b: list[float]) -> float:
 _CJK_RE = re.compile(r"[一-鿿]")
 
 
-def _tokenize(text: str) -> list[str]:
-    if not text:
-        return []
-    toks: list[str] = []
-    for ch in text:
-        if _CJK_RE.match(ch):
-            toks.append(ch)  # 中文：字级 token，命中关键词任意字
-        elif ch.isalnum():
-            toks.append(ch.lower())  # 英文/数字：先单字符暂存，下面归并
-        else:
-            toks.append(" ")  # 分隔符
-    # 把连续英文/数字字符合成词（修复：旧实现 buf 从未被填充，英文被拆成单字母）
-    words: list[str] = []
-    buf = ""
-    for t in toks:
-        if t == " ":
-            if buf:
-                words.append(buf)
-                buf = ""
-            continue
-        if len(t) == 1 and t.isascii() and t.isalnum():
-            buf += t
-        else:
-            if buf:
-                words.append(buf)
-                buf = ""
-            words.append(t)
-    if buf:
-        words.append(buf)
-    return [w for w in words if w.strip()]
+# _tokenize 已上移到 core/text_algo.tokenize（纯算法，被 rag 层共用）。
 
-
-class _BM25:
-    """紧凑 Okapi BM25（k1=1.5, b=0.75），语料规模小，内存索引足够。"""
-
-    def __init__(self, corpus: list[str]) -> None:
-        self._docs = [_tokenize(d) for d in corpus]
-        self._n = len(self._docs)
-        self._doc_len = [len(d) for d in self._docs]
-        self._avgdl = (sum(self._doc_len) / self._n) if self._n else 0.0
-        self._idf: dict[str, float] = {}
-        self._postings: dict[str, list[tuple[int, int]]] = {}
-        df: dict[str, int] = {}
-        for i, d in enumerate(self._docs):
-            # Counter 一次线性扫描即可；原写法 {tok: d.count(tok) for tok in set(d)}
-            # 对每个词都要整篇扫一遍，是 O(L²)。实测 500 篇×600 字：1.27s → 0.053s（24×）。
-            for t, f in Counter(d).items():
-                df[t] = df.get(t, 0) + 1
-                self._postings.setdefault(t, []).append((i, f))
-        for t, c in df.items():
-            # 平滑 idf，避免罕见词爆炸
-            self._idf[t] = math.log(1 + (self._n - c + 0.5) / (c + 0.5))
-        self._k1 = 1.5
-        self._b = 0.75
-
-    def scores(self, query: str) -> list[float]:
-        q = _tokenize(query)
-        out = [0.0] * self._n
-        for term in set(q):
-            idf = self._idf.get(term)
-            if idf is None:
-                continue
-            for i, f in self._postings.get(term, []):
-                denom = (
-                    f
-                    + self._k1
-                    * (
-                        1
-                        - self._b
-                        + self._b * self._doc_len[i] / (self._avgdl or 1)
-                    )
-                )
-                out[i] += idf * (f * (self._k1 + 1)) / denom
-        return out
-
+# _BM25 已上移到 core/text_algo.BM25（纯算法，被 rag 层共用）。
 
 class KnowledgeBase(VectorStore):
     def __init__(

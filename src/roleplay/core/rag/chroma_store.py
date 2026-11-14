@@ -74,9 +74,9 @@ class ChromaVectorStore(VectorStore):
         """
         if len(candidates) <= top_k:
             return candidates
-        from ..knowledge.vector_store import _BM25
+        from ..text_algo import BM25
 
-        bm = _BM25([c.text for c in candidates])
+        bm = BM25([c.text for c in candidates])
         bvals = bm.scores(query)
         dmax = max(c.score for c in candidates) or 1.0
         bmax = max(bvals) or 1.0
