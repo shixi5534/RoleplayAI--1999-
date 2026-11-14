@@ -178,8 +178,9 @@
   <!-- 语音→宠物适配器：订阅 voice:stt-result 调 RoleplayPet.onVoiceInput。
        原 voice.js 直接调 window.RoleplayPet，模块化后改事件，行为等价。 -->
   <script src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>
-  <!-- chat.js：宠物模式（data-mode=pet）下仅暴露 window.RoleplayChat，不做页面 DOM 绑定 -->
-  <script src="./js/chat.js?v=9"></script>
+  <!-- chat.js：宠物模式（data-mode=pet）下仅暴露 window.RoleplayChat，不做页面 DOM 绑定。
+       模块化后走 domains/chat/index.js，同样按 PET_MODE 跳过页面级绑定。 -->
+  <script type="module" src="./js/domains/chat/index.js?v=13"></script>
   <!-- Spine 人偶适配器（window.RoleplaySpine，PetRenderer 接口） -->
   <script src="./js/spine.js?v=4"></script>
   <script src="./js/pet-voice.js?v=6"></script>
