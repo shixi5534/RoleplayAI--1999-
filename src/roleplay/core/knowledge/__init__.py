@@ -51,12 +51,16 @@ from .extractors import (
     extract_profile_entries,
 )
 from .factory import (
+    DEFAULT_ENABLED_CHANNELS,
     KnowledgeServices,
+    build_channel_registry,
     build_graph_registry,
     build_knowledge_base,
     build_plot_registry,
     build_services,
 )
+from .ports import ChannelDescriptor, KIND_LABELS, CHANNEL_KINDS
+from .registry import ChannelRegistry
 from .graph_store import GraphRegistry, GraphStore
 from .graph_extract import GraphCache, GraphExtractor
 from .graph_search import GraphSearchRegistry, GraphSearcher
@@ -73,6 +77,13 @@ from .plot_graph import (
 )
 
 __all__ = [
+    # ── 知识通道（2026-11-14 通道化；纯新增，原有 55 个导出一个没删）──
+    "ChannelRegistry",
+    "ChannelDescriptor",
+    "CHANNEL_KINDS",
+    "KIND_LABELS",
+    "build_channel_registry",
+    "DEFAULT_ENABLED_CHANNELS",
     "EmbedderPort",
     "HashingEmbedder",
     "OllamaEmbedder",
