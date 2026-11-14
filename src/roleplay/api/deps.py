@@ -110,6 +110,12 @@ def build_orchestrator(
         compendium_context_max_chars=s.compendium_context_max_chars,
         # 群飞粒子指令（默认关闭；开启后提示词多一段输出契约）
         murmur_enabled=s.murmur_enabled,
+        # 知识通道路由注册表（波次 3）：传**同一个引用**，面板热切换的启用集合
+        # 才能立刻作用于下一轮对话 —— 若这里现场新建一个 registry，用户改的是
+        # app.state 那份、编排器查的是另一份，表现为"点了开关没反应"。
+        # services.channels 为空时（外部手工建的 KnowledgeServices）传 None，
+        # 编排器退回改造前的四路硬编码检索（零回归），不静默少上下文。
+        channels=services.channels,
         model_id=s.live2d_default_model_id or None,
         character_repo=character_repo,
         session_memory=session_memory,

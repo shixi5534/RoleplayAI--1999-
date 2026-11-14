@@ -33,6 +33,7 @@ from .knowledge.memory_tier import LongTermMemory
 from .knowledge.vector_store import KnowledgeBase
 from .knowledge.web_search import WebSearchPort
 from .knowledge.plot_graph import PlotGraphRegistry
+from .knowledge.registry import ChannelRegistry
 from .knowledge.graph_search import GraphSearchRegistry
 from .knowledge.profile import UserProfile
 from .knowledge.extractors import (
@@ -50,6 +51,7 @@ from .knowledge.event_extractor import (
 from .llm.base import LLMPort
 from .llm.factory import build_llm_from_config
 from .rag.base import RetrievedChunk, VectorStore
+from .types import RetrievalContext
 from .quality_guard import (
     find_quality_violations,
     quality_retry_hint,
@@ -69,6 +71,28 @@ logger = logging.getLogger(__name__)
 # 注意语义：这些文案会被前端渲染成「建议按钮」，点击后作为**用户**的下一句话发出，
 # 因此要写成用户会说的话，而不是角色的台词；同时避开「你今天还好吗？」这类客服腔。
 DEFAULT_FOLLOW_UPS = ["然后呢？", "再多说一点", "换个话题聊聊"]
+
+
+def _dedupe_by_text(chunks: list) -> list:
+    """按 ``text.strip()`` 去重，**保留首次出现（= 分数最高者，因上游已降序）**。
+
+    为什么去重键是文本而不是 metadata["id"]：
+        联网块从两条路进来——`web` 通道自己查命名空间、`lore_vector` 通道的命名空间
+        列表也含 `web`——但两条路经过的检索路径相同，块 id 也相同；真正会重复的是
+        "同一段联网资料被渲染两遍"，而提示词层去重（persona_prompt）按块文本判断，
+        这里与它同口径，避免两处用不同键造成"这里去了那里又冒出来"。
+    为什么保留首次而不是最高分：输入已按分数降序（注册表在通道内保留原检索器次序），
+        保留首次 = 保留最高分，且不重排、不改分，尽量少动字节。
+    """
+    seen: set[str] = set()
+    out: list = []
+    for c in chunks:
+        text = str(getattr(c, "text", "") or "").strip()
+        if text and text in seen:
+            continue
+        seen.add(text)
+        out.append(c)
+    return out
 
 
 @dataclass
@@ -154,6 +178,11 @@ class ChatOrchestrator:
         # 真正是否播放由前端 murmur-bridge 按频率/时长策略决定，与本参数无关：
         # 这里只控制「模型知不知道有这个通道」。
         murmur_enabled: bool = False,
+        # —— 知识通道路由（波次 3：面板热切换真正生效的落点）——
+        # None = 未注入（脚本/既有测试以最小依赖构造编排器）→ 走改造前的四路硬编码检索。
+        # 非 None = 启用集合由注册表持有，**面板改了就下一轮生效**，不必重建编排器
+        # （注册表是 app.state 上的同一引用，set_enabled 直接改内存态）。
+        channels: "ChannelRegistry | None" = None,
     ) -> None:
         self._llm = llm
         self._emotion = emotion
@@ -236,6 +265,8 @@ class ChatOrchestrator:
         self._compendium_context_max_chars = max(0, int(compendium_context_max_chars))
         # 群飞粒子指令提示（默认关闭）：只影响置底块是否多一段输出契约
         self._murmur_enabled = bool(murmur_enabled)
+        # 知识通道注册表（None = 走遗留四路硬编码路径，见 _gather_context）
+        self._channels = channels
         self._turn_counts: dict[str, int] = {}
         # 长期记忆沉淀游标：记录每个会话已沉淀的历史条数，避免相邻周期整段重复写入
         self._consolidated_cursor: dict[str, int] = {}
@@ -377,17 +408,77 @@ class ChatOrchestrator:
             logger.warning("图 RAG 检索失败，本轮跳过：%s", exc)
             return []
 
+    #: 通道名 → 事件桶名（`_gather_context` 五元组的语义键）。
+    #:
+    #: 为什么通道名与桶名必须分开维护：
+    #:   桶是**提示词渲染口径 + token 预算的载体**（persona_prompt 里 plot 2400 /
+    #:   graph 1200 / cmprag 2800 字符，各块头也不同），它由提示词层锁定，
+    #:   不能随通道集合漂移；通道是**实现**，允许改名、加第 6 条。
+    #:   把两者压成同一个标识（例如直接用通道名当桶名）后，加通道就必然改提示词层，
+    #:   而改提示词层的代价是**会话字节变化 → 角色说话方式变化**，功能测试看不出来。
+    #:
+    #: web 归 lore 桶是刻意的：联网块原本就由 `_retrieve_task` 入库后并入 lore 检索结果，
+    #: 渲染时靠 metadata.namespace="web" 显示成「联网资料」。若单开一个桶，
+    #: 提示词里会多出一个改造前不存在的块头，属于字节级回归。
+    _CHANNEL_BUCKETS: dict[str, str] = {
+        "lore_vector": "lore",
+        "web": "lore",
+        "plot_graph": "plot",
+        "lore_graph": "graph",
+        "compendium": "cmprag",
+    }
+
+    def _channel_names_for_turn(
+        self, registry: "ChannelRegistry", req: ChatRequest
+    ) -> list[str]:
+        """本轮实际参与的通道名（注册表启用集合 + 联网单轮开关）。
+
+        web 的双闸语义（与 `channels/web.py` 的 docstring 一致）：
+          · 面板勾选 = 「这条通道能参与」（持久化在 channels.json）；
+          · `req.use_web` = 「这一轮要不要联网」（请求体单轮开关，原实现的落点）。
+        两者**取并集**：面板勾了就每轮跑（否则面板显示"已开启"却从不检索——正是本项目
+        反复踩的"假生效"），请求体开了就本轮跑（原有单轮语义不丢）。
+        默认两者都关，所以默认零行为变化；而"联网每轮发真实请求 + 写知识库"这一副作用，
+        仍由两道闸都不点时不会发生。
+        """
+        registered = set(registry.names())
+        enabled = [n for n in registry.get_enabled() if n in registered]
+        if req.use_web and "web" in registered and "web" not in enabled:
+            enabled.append("web")
+        return enabled
+
     async def _gather_context(
         self,
         req: ChatRequest,
         card_obj: object | None,
         character_id: str | None,
     ) -> tuple[list, list, list, list, list]:
-        """联网 + 知识库/记忆检索 + 用户画像 + 剧情图谱 + lore 图谱 + 图 RAG（六路并行，只读）。
+        """联网 + 知识库/记忆检索 + 用户画像 + 剧情图谱 + lore 图谱 + 图 RAG（并行，只读）。
 
         返回 ``(chunks, profile_chunks, plot_chunks, graph_chunks, cmprag_chunks)``；
         剧情块 / 图谱块 / 图 RAG 块各自单独一路返回，与 lore 块在提示词里分块渲染、
         独立预算，互不挤占。与情感检测相互独立，可并行启动；stream() 先等情感、再等本结果。
+
+        供数路径有两条，按"是否注入了通道注册表"选择（桶语义两条完全一致）：
+
+        ① **注册表路径**（生产：`deps.build_orchestrator` 传入 `services.channels`）：
+           启用集合由 `ChannelRegistry` 持有，用户在面板热切换后**下一轮立即生效**。
+           每条通道的产出按通道名分回**原来的桶**——绝不能把注册表合并后的扁平
+           chunks 列表整体塞进 lore 桶：那会把剧情块、关系图谱块、剧本原文块与 lore
+           资料混排，`persona_prompt` 的分桶渲染与独立字符预算当场失效
+           （plot 2400 / graph 1200 / cmprag 2800），提示词字节随之变化，角色的说话
+           方式也跟着变。这也是本函数坚持"逐通道取 chunks"而不是"取合并结果再分类"
+           的原因：合并结果已被注册表按分数全局重排，通道身份不可恢复，只能靠
+           metadata 猜（`via` / `namespace` 约定），而猜错的表现是"某块悄悄渲染进错桶"。
+
+        ② **遗留路径**（registry 未注入：脚本与既有测试以最小依赖构造编排器）：
+           维持改造前的四路硬编码检索，零回归。两条路径并存而不是直接替换，
+           是因为 41 个脚本会 `ChatOrchestrator(...)` 直接构造，它们没有注册表；
+           若让缺失注册表变成"什么都不检索"，这些脚本会静默少上下文。
+
+        降级纪律（两条路径一致）：任何单条通道/单路检索失败 → **该桶为空**，
+        其余桶照常，异常绝不冒到调用方。检索失败必须表现为"少一块上下文"，
+        不能是 500，也不能是"跳过检索但仍渲染旧内容"（那会让用户以为切换生效了）。
         """
         # 联网检索（可选，本轮实时）：检索 → 切块 → 入库，随后并入知识库检索
         async def _retrieve_task() -> list:
@@ -457,20 +548,102 @@ class ChatOrchestrator:
         async def _compendium_task() -> list:
             return await self._compendium_retrieve(req.message, card_obj)
 
-        (
-            rag_chunks,
-            profile_chunks,
-            plot_chunks,
-            graph_chunks,
-            cmprag_chunks,
-        ) = await asyncio.gather(
-            _retrieve_task(),
-            _profile_task(),
-            _plot_task(),
-            _graph_task(),
-            _compendium_task(),
+        registry = self._channels
+        if registry is None:
+            # ── 遗留路径：无注册表（脚本 / 既有测试以最小依赖构造编排器）──
+            (
+                rag_chunks,
+                profile_chunks,
+                plot_chunks,
+                graph_chunks,
+                cmprag_chunks,
+            ) = await asyncio.gather(
+                _retrieve_task(),
+                _profile_task(),
+                _plot_task(),
+                _graph_task(),
+                _compendium_task(),
+            )
+            return rag_chunks, profile_chunks, plot_chunks, graph_chunks, cmprag_chunks
+
+        # ── 注册表路径 ──
+        # 逐通道调用 `registry.retrieve(enabled_channels=(name,))`，而不是"调一次拿合并结果
+        # 再按 metadata 猜归属"：合并结果已被注册表按分数全局重排，通道身份不可恢复。
+        # 用 `enabled_channels` 单元素元组等于借注册表的**第 1 层优先级**（请求显式指定）
+        # 表达"只跑这一条"，护栏（适配器异常/超时/取消上抛）与降级汇总全部仍在注册表里，
+        # 编排器不自建一套调度。
+        #
+        # 并行性：这些调用一起进 asyncio.gather，与改造前"五路并行"等价——每条一次
+        # `registry.retrieve` 只是包了一层单通道选择，不会退化成串行。
+        async def _channel_task(name: str):
+            ctx = RetrievalContext(
+                query=req.message,
+                character_id=character_id,
+                enabled_channels=(name,),
+                max_chunks=self._top_k,
+                character_card=card_obj,
+            )
+            return name, await registry.retrieve(ctx)
+
+        async def _channels_task() -> dict[str, list]:
+            buckets: dict[str, list] = {
+                "lore": [], "plot": [], "graph": [], "cmprag": [],
+            }
+            # 整个供数过程包一层：注册表是外部对象，它的任何意外（启用集合读失败、
+            # 结果类型不对、调度层异常）都不能冒到调用方——检索失败=少一块上下文，
+            # 不是 500，更不能是"本轮对话失败"。
+            try:
+                names = self._channel_names_for_turn(registry, req)
+                if not names:
+                    # 用户显式全关（或从未配置）：五桶全空的**显式**状态，照常完成对话。
+                    return buckets
+
+                results = await asyncio.gather(
+                    *(_channel_task(n) for n in names), return_exceptions=True
+                )
+                contributed: list[str] = []
+                web_contributed = False
+                for item in results:
+                    if isinstance(item, BaseException):
+                        # 注册表内部已兜住通道异常；这里是"注册表自身炸了"的护栏的护栏。
+                        logger.warning("知识通道调度失败，本轮跳过该通道：%s", item)
+                        continue
+                    name, res = item
+                    bucket = self._CHANNEL_BUCKETS.get(name)
+                    if bucket is None:
+                        # 未映射的新通道：不猜归属（猜错=混排进别人的桶），只留告警。
+                        logger.warning("通道 %s 未映射到事件桶，本轮忽略其块", name)
+                        continue
+                    chunks = list(getattr(res, "chunks", None) or [])
+                    if not chunks:
+                        continue
+                    buckets[bucket].extend(chunks)
+                    contributed.append(name)
+                    if name == "web":
+                        web_contributed = True
+                if web_contributed:
+                    # 联网块可能同时出现在 lore_vector（其命名空间含 web）与 web 通道的
+                    # 产出里，表现为提示词里同一段资料渲染两遍。仅在 web 参与时按文本去重，
+                    # 默认 4 通道场景一点不碰 —— 与改造前逐字节一致。
+                    buckets["lore"] = _dedupe_by_text(buckets["lore"])
+                if contributed:
+                    logger.info("知识通道本轮供数：%s", ", ".join(contributed))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("知识通道供数失败，本轮全部跳过：%s", exc)
+                return {"lore": [], "plot": [], "graph": [], "cmprag": []}
+            return buckets
+
+        buckets, profile_chunks = await asyncio.gather(
+            _channels_task(), _profile_task()
         )
-        return rag_chunks, profile_chunks, plot_chunks, graph_chunks, cmprag_chunks
+        # 桶名 → 五元组位置的映射写死在这里（桶顺序本身就是下游契约，见模块注释）。
+        return (
+            buckets["lore"],
+            profile_chunks,
+            buckets["plot"],
+            buckets["graph"],
+            buckets["cmprag"],
+        )
 
     def _build_prompt(
         self,
