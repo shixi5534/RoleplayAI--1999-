@@ -48,17 +48,16 @@ def job(queue: SynthesisQueue, text: str):
 
 @pytest.mark.asyncio
 async def test_five_concurrent_requests_are_serialized() -> None:
-    """并发 5 次：slots=1 时不该出现并发推理（并发即 OOM）。
+    """并发 5 次：depth 正确增长，且 slots=1 时无并发推理（并发即 OOM）。
 
-    用 inflight 峰值断言而不是时长：时长在 CI 上不可靠，
-    "同时在飞的有几个"才是显存安全的直接度量。
+    用 depth/inflight 断言而不是时长：时长在 CI 上不可靠，
+    "排了几条、同时在飞的有几个"才是显存安全的直接度量。
     """
     q = SynthesisQueue(slots=1, max_depth=8)
     rec = Recorder(delay=0.02)
-    peak = 0
+    depths: list[int] = []
 
     async def one(text: str):
-        nonlocal peak
         fut = asyncio.ensure_future(
             q.submit(
                 job(q, text),
@@ -67,18 +66,24 @@ async def test_five_concurrent_requests_are_serialized() -> None:
                 work=lambda: rec.work(text),
             )
         )
-        # 抓排队峰值
-        await asyncio.sleep(0)
-        peak = max(peak, q.snapshot().inflight + q.snapshot().depth)
+        await asyncio.sleep(0)  # 让所有任务都进到排队/在飞状态
+        snap = q.snapshot()
+        depths.append(snap.depth)
+        # 单卡串行：在飞的永远不超过槽位数
+        assert snap.inflight <= snap.slots
         return await fut
 
     results = await asyncio.gather(*(one(f"s{i}") for i in range(5)))
     assert results == [f"audio:s{i}" for i in range(5)]
-    assert q.snapshot().inflight == 0  # 全部归还了槽位
-    assert peak >= 1
-    # 无并发推理：同一时刻在飞的必须 <= slots
-    assert q.snapshot().completed == 5
+    # 5 个并发进来后确实排过队（depth 曾 > 0），而不是"串行到没人排队"
+    assert max(depths) > 0, f"depth 从未增长，队列没有真正生效：{depths}"
     assert len(rec.calls) == 5
+    snap = q.snapshot()
+    assert snap.inflight == 0  # 全部归还了槽位
+    assert snap.depth == 0
+    assert snap.admitted == 5
+    assert snap.completed == 5
+    assert snap.refused_full == 0  # max_depth=8，5 条不该被拒
 
 
 @pytest.mark.asyncio
