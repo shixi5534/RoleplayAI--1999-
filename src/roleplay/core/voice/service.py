@@ -1,4 +1,4 @@
-"""声音中心合成服务：优先级合并 + 缓存 + 回退链。
+"""声音中心合成服务：参数合并 + 缓存 + 单槽队列 + 回退链（唯一决策点）。
 
 这一层是"唯一决策点"。API、QQ 渠道、面板试听都必须走它，否则三端会各算一套
 音色——这正是改造前 `voice.js`（前端存 voice_id）与角色卡（后端存 voice_id）
@@ -16,17 +16,28 @@
 - **绝不翻译文本**：传进来什么文字就合成什么文字。`language` 只影响选音色/参考音频。
 - 缓存键必须含模型身份与参考音频内容摘要：否则换模型/换参考音频后仍会命中
   旧音频，表现为"改了参数没生效"（这是最难自查的一类 bug）。
+
+本轮重构后的职责划分（本文件只剩"装配 + 合并"）：
+    router.py    这次用哪个引擎（声明式规则表，唯一出口）
+    queue.py     单卡串行调度（背压 / 合并 / 排队打点 / barge-in）
+    pipeline.py  切句 / 原声优先 / 三段打点
+    cache.py     磁盘缓存（按内容寻址 + LRU）
+    settings.py  域配置快照
+    engines/     引擎实现（逻辑零改动搬出）
+这里保留对外 API 不变：`api/voice_center.py` 的 27 条路由依赖这些方法签名。
 """
 from __future__ import annotations
 
-import hashlib
 import logging
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 from ...config import Settings, get_settings
+from . import router as voice_router
+from .cache import SynthesisCache, reference_digest_from, voice_label
 from .engine import (
     ENGINE_AUDIO8,
     ENGINE_EDGE,
@@ -43,12 +54,23 @@ from .profiles import (
     narrow_language,
     normalize_params,
 )
+from .queue import QueueFullError, SynthesisCancelled, SynthesisQueue
+from .router import CONFIGURED_ENGINES, VOICE_PLANS, RouteInput, VoicePlan
+from .settings import MAX_TEXT_CHARS, VoiceSettings
 
 logger = logging.getLogger(__name__)
 
-# 文本上限：与 /voice/tts 表单一致（5000），超长拒绝而不静默截断——
-# 截断会让用户以为整段念完了，实际后半句消失，属于"静默错误"。
-_MAX_TEXT_CHARS = 5000
+# 兼容旧名：`service._MAX_TEXT_CHARS` 曾是模块级常量，外部可能引用过。
+_MAX_TEXT_CHARS = MAX_TEXT_CHARS
+
+__all__ = [
+    "VOICE_PLANS",
+    "VoicePlan",
+    "EffectiveParams",
+    "VoiceService",
+    "resolve_plan",
+    "_MAX_TEXT_CHARS",
+]
 
 
 def _voice_assets_root() -> Path | None:
@@ -66,104 +88,24 @@ def _safe_character_dir(name: str) -> str:
 
     面板会把用户输入当目录名拼路径，不校验就等于开放路径穿越读取任意文件。
     """
-    import re
-
     cleaned = (name or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cleaned):
         raise ValueError(f"非法角色目录名：{name!r}")
     return cleaned
 
 
-def _voice_label(params: "EffectiveParams", settings: Settings) -> str:
-    """这条声音"是谁"——面板靠它显示克隆还是默认音色。
-
-    与 Audio8Engine.synthesize() 里的标记保持一致，但这里是纯函数：
-    缓存命中时引擎不会被执行，仍要能报出同样的标签。
-    """
-    if params.voice_id:
-        return params.voice_id
-    if params.reference_path:
-        return "(zero-shot clone)"
-    if params.engine == ENGINE_EDGE:
-        default_voice = (
-            getattr(settings, "edge_tts_default_voice", "")
-            if params.language == "zh"
-            else getattr(settings, "qq_voice_tts_voice_en", "")
-        )
-        return default_voice or ""
-    return "(default)"
-
-
-# ---------------------------------------------------------------- 方案预设
-
-@dataclass(frozen=True)
-class VoicePlan:
-    """一套"声音方案"：决定引擎顺序和原声/合成的偏好。"""
-
-    id: str
-    label: str
-    engine: str  # edge / audio8
-    prefer_clip: bool  # 是否优先播角色原声切片
-    allow_clone: bool  # 是否允许零样本克隆
-    description: str
-
-
-VOICE_PLANS: dict[str, VoicePlan] = {
-    "audio8_clone": VoicePlan(
-        id="audio8_clone",
-        label="A · 英文 Audio8 克隆（推荐）",
-        engine=ENGINE_AUDIO8,
-        prefer_clip=False,
-        allow_clone=True,
-        description="用角色参考音频做零样本克隆，全部台词由 Audio8 实时合成。适合英文主线。",
-    ),
-    "clip_first": VoicePlan(
-        id="clip_first",
-        label="B · 原声优先 + Audio8 补充",
-        engine=ENGINE_AUDIO8,
-        prefer_clip=True,
-        allow_clone=True,
-        description="情绪命中的槽位优先播游戏原声切片，没有合适切片时用 Audio8 合成补齐。",
-    ),
-    "audio8_preset": VoicePlan(
-        id="audio8_preset",
-        label="C · 纯 Audio8 通用预设",
-        engine=ENGINE_AUDIO8,
-        prefer_clip=False,
-        # 不用参考音频：不需要克隆素材也能出声，音色是模型自带音色
-        allow_clone=False,
-        description="不依赖参考音频，用 Audio8 内置音色。适合还没有角色人声素材的阶段。",
-    ),
-    "edge_light": VoicePlan(
-        id="edge_light",
-        label="D · Edge 轻量（免 GPU）",
-        engine=ENGINE_EDGE,
-        prefer_clip=False,
-        allow_clone=False,
-        description="不占显存、不依赖 Audio8 服务，音色固定。显存紧张或服务没起来时用。",
-    ),
-    "clip_only": VoicePlan(
-        id="clip_only",
-        label="E · 仅游戏原声 / 静音",
-        engine=ENGINE_EDGE,
-        prefer_clip=True,
-        allow_clone=False,
-        description="只播游戏里已有的语音切片，不合成新语音。没有匹配切片时保持静音。",
-    ),
-}
-
-
 def resolve_plan(settings: Settings) -> VoicePlan:
-    """读配置里的方案；非法值回退到推荐方案（不让配置写错把功能整体打挂）。"""
-    key = (getattr(settings, "voice_plan", "audio8_clone") or "audio8_clone").strip()
-    plan = VOICE_PLANS.get(key)
-    if plan is None:
-        logger.warning("声音中心：未知方案 %r，回退 audio8_clone", key)
-        return VOICE_PLANS["audio8_clone"]
-    return plan
+    """读配置里的方案；非法值回退到推荐方案（不让配置写错把功能整体打挂）。
+
+    保留此函数名：改造前它是 service 的公开辅助函数。实现已搬到 router。
+    """
+    return voice_router.resolve_plan_value(
+        str(getattr(settings, "voice_plan", voice_router.DEFAULT_PLAN_ID) or "")
+    )
 
 
 # ---------------------------------------------------------------- 结果类型
+
 
 @dataclass(frozen=True)
 class EffectiveParams:
@@ -181,6 +123,13 @@ class EffectiveParams:
     extra: dict[str, Any]
     profile_id: str
     sources: dict[str, str]
+    # 以下为重构新增（都有默认值，不影响既有构造/读取方）：
+    # 本次实际尝试顺序（主引擎 + 可选 Edge 逃生舱）
+    chain: tuple[str, ...] = ()
+    # 是否允许合成：方案 E「仅游戏原声 / 静音」为 False
+    allow_synthesis: bool = True
+    # 命中的路由规则名（诊断/日志用）
+    route_rule: str = ""
 
     def cache_fingerprint(self) -> dict[str, Any]:
         """参与缓存键的字段（不含 text，text 由调用方拼进去）。"""
@@ -200,20 +149,35 @@ class EffectiveParams:
 
 # ---------------------------------------------------------------- 服务
 
+
 class VoiceService:
     """声音中心业务入口（单实例，挂在 app.state 上）。"""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
+        self.voice = VoiceSettings.from_settings(self.settings)
         self.registry = EngineRegistry(self.settings)
         self.profiles = VoiceProfileStore(settings=self.settings)
-        self._cache_index: dict[str, Path] = {}
-        self._cache_bytes = 0
+        # 单卡串行调度的唯一入口（改造前散在 Semaphore / wait_for / epoch 三处）
+        self.queue = SynthesisQueue(
+            slots=self.voice.audio8.max_concurrency,
+            max_depth=self.voice.limits.queue_max_depth,
+        )
+        self.cache = SynthesisCache(
+            cache_dir=self.profiles.cache_dir,
+            max_bytes=self.voice.limits.cache_max_bytes,
+            model_identity={
+                "model": self.voice.audio8.model,
+                "response_format": self.voice.audio8.response_format,
+                "param_map": str(getattr(self.settings, "voice_audio8_param_map", "") or ""),
+            },
+            reference_digest=lambda params: reference_digest_from(self.profiles, params),
+            voice_label_fn=self._voice_label_for,
+        )
         # 取消令牌：面板点"停止"时自增。排队中的请求在真正调用引擎前比对令牌，
         # 不一致就直接放弃——单卡串行排队可能长达数十秒，若不能中途放弃，
         # 用户连点几次会排出十几条没人听的合成任务，白占显存。
         self._interrupt_epoch = 0
-        self._load_cache_index()
         self._runtime_path = self.profiles.root / "runtime.json"
         self._runtime = self._load_runtime()
         # 推理服务进程托管（可选；未配置命令时只有状态查询可用）
@@ -221,12 +185,31 @@ class VoiceService:
 
         self.audio8_process = Audio8Process(self.settings, self.profiles.root)
 
+    # ── 语音域配置快照 ──
+    @property
+    def voice_settings(self) -> VoiceSettings:
+        """域配置快照（不可变）。改运行期调音不会改这里，见 runtime_settings()。"""
+        return self.voice
+
+    def _voice_label_for(self, params: "EffectiveParams") -> str:
+        return voice_label(
+            params,
+            self.voice.audio8.model,
+            lambda lang: self.voice.edge.default_voice_for(lang),
+        )
+
     # ── 运行时设置（面板可改，不必编辑 .env 重启） ──
     # 为什么不直接改 .env：Settings 是 frozen 的进程级配置，改它需要重启整个服务
     # （连带 RAG 索引重建）。而这些是"调音"参数，用户会反复切换着听效果，
     # 必须即时生效并跨重启保留，所以落在 data/voice/runtime.json。
     # 优先级：runtime.json > .env。清空 runtime 里的某个键即回落到 .env。
-    _RUNTIME_KEYS = ("engine", "plan", "language", "fallback_edge")
+    #
+    # **`engine` 已从合法键移出**：走 Audio8 是部署决策（装了 601M 权重、起了推理
+    # 进程、显存够不够），不是调音决策。允许面板悄悄切引擎 = 允许显存在用户不知情
+    # 时发生转移，这类事必须改 .env 并重启。旧客户端仍可 PUT 这个键，但会被忽略并在
+    # 响应里明确告知（不静默吞掉，见 update_runtime）。
+    _RUNTIME_KEYS = ("plan", "language", "fallback_edge")
+    _DEPLOY_ONLY_KEYS = ("engine",)
 
     def _load_runtime(self) -> dict:
         try:
@@ -248,11 +231,37 @@ class VoiceService:
             "language": self.effective_language(),
             "fallback_edge": self.effective_fallback(),
             "source": "runtime" if self._runtime else "env",
+            # 面板据此把引擎下拉设为"只读/需重启"，而不是给一个改了不生效的假控件
+            "engine_source": "env",
+            "engine_editable": False,
         }
 
     def update_runtime(self, patch: dict) -> dict:
-        """写入运行时覆盖。传空字符串/None 表示清除该键（回落 .env）。"""
+        """写入运行时覆盖。传空字符串/None 表示清除该键（回落 .env）。
+
+        `engine` 属于部署决策，只接受但**不落盘**：值非法时明确报错，
+        值合法但与当前 `.env` 不一致时在响应里注明"需改 ROLEPLAY_VOICE_ENGINE 并重启"。
+        为什么不静默忽略：静默忽略会让面板显示"已切换"而实际没切，
+        用户下次遇到音色不对时完全无从下手。
+        """
         import json
+
+        notes: list[str] = []
+        for key in self._DEPLOY_ONLY_KEYS:
+            if key not in patch:
+                continue
+            value = patch[key]
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            text = str(value).strip().lower()
+            if text not in CONFIGURED_ENGINES:
+                raise ValueError(f"不支持的引擎：{text}")
+            if text != self.effective_engine():
+                notes.append(
+                    f"引擎是部署决策，不能在运行时切换：请求 {text}，"
+                    f"实际仍为 {self.effective_engine()}。"
+                    "要换引擎请改 ROLEPLAY_VOICE_ENGINE 并重启服务"
+                )
 
         for key in self._RUNTIME_KEYS:
             if key not in patch:
@@ -264,10 +273,7 @@ class VoiceService:
                 self._runtime[key] = bool(value)
             else:
                 self._runtime[key] = str(value).strip()
-        # 校验：非法方案/引擎直接拒绝，避免把不可用的值写进文件后每次都要靠回退
-        engine = self._runtime.get("engine")
-        if engine and engine not in (ENGINE_EDGE, ENGINE_AUDIO8, "auto"):
-            raise ValueError(f"不支持的引擎：{engine}")
+        # 校验：非法方案/语言直接拒绝，避免把不可用的值写进文件后每次都要靠回退
         plan = self._runtime.get("plan")
         if plan and plan not in VOICE_PLANS:
             raise ValueError(f"不支持的方案：{plan}")
@@ -287,19 +293,27 @@ class VoiceService:
             tmp.replace(self._runtime_path)
         except OSError as exc:
             logger.warning("声音中心：运行时设置写入失败：%s", exc)
-        return self.runtime_settings()
+        result = self.runtime_settings()
+        if notes:
+            result["notes"] = notes
+        return result
 
     def effective_engine(self) -> str:
-        raw = str(self._runtime.get("engine") or getattr(self.settings, "voice_engine", "edge"))
+        """全局引擎（部署决策，只来自 .env）。"""
+        raw = str(getattr(self.settings, "voice_engine", ENGINE_EDGE) or ENGINE_EDGE)
         raw = raw.strip().lower()
-        return raw if raw in (ENGINE_EDGE, ENGINE_AUDIO8, "auto") else ENGINE_EDGE
+        return raw if raw in CONFIGURED_ENGINES else ENGINE_EDGE
 
     def effective_plan(self) -> VoicePlan:
-        key = str(self._runtime.get("plan") or getattr(self.settings, "voice_plan", "audio8_clone"))
+        key = str(
+            self._runtime.get("plan")
+            or getattr(self.settings, "voice_plan", voice_router.DEFAULT_PLAN_ID)
+            or ""
+        )
         plan = VOICE_PLANS.get(key.strip())
         if plan is None:
-            logger.warning("声音中心：未知方案 %r，回退 audio8_clone", key)
-            return VOICE_PLANS["audio8_clone"]
+            logger.warning("声音中心：未知方案 %r，回退 %s", key, voice_router.DEFAULT_PLAN_ID)
+            return VOICE_PLANS[voice_router.DEFAULT_PLAN_ID]
         return plan
 
     def effective_language(self) -> str:
@@ -327,6 +341,9 @@ class VoiceService:
     def interrupt_epoch(self) -> int:
         return self._interrupt_epoch
 
+    def _is_stale(self, epoch: int) -> bool:
+        return self._interrupt_epoch != epoch
+
     # ── 生命周期 ──
     async def aclose(self) -> None:
         await self.registry.aclose()
@@ -345,6 +362,27 @@ class VoiceService:
         profile = self.profiles.get_profile(str(binding["profile_id"]))
         return binding, profile
 
+    # ── 路由（唯一出口） ──
+    def route(self, *, engine: str = "", character_id: str = "") -> router.RouteDecision:
+        """解析"这次用哪个引擎"。规则表见 `router.ROUTE_RULES`。
+
+        刻意不接受 `overrides["engine"]`：`overrides` 是**参数**通道（音色/语速），
+        引擎只能由 `engine=` 这个显式参数或档案/方案决定。混在一起会让
+        "面板传了个 engine 覆盖参数"意外改变显存占用。
+        """
+        _, profile = self._profile_for(character_id)
+        return voice_router.resolve(
+            RouteInput(
+                plan=self.effective_plan(),
+                configured_engine=self.effective_engine(),
+                fallback_edge=self.effective_fallback(),
+                # 只判配置是否成形，不发网络请求（面板会高频调这个路径）
+                audio8_configured=self.registry.audio8.available(),
+                explicit_engine=engine or "",
+                profile_engine=str((profile or {}).get("engine") or ""),
+            )
+        )
+
     # ── 参数合并 ──
     def resolve_params(
         self,
@@ -357,48 +395,23 @@ class VoiceService:
     ) -> EffectiveParams:
         """按既定优先级算出最终参数。
 
-        preview=True：试听场景，overrides 视为"本次最高优先级"，并且允许在
-        没有角色绑定时也用全局方案出声（面板要能试听"还没绑定的方案"）。
+        preview=True：试听场景，允许在没有角色绑定时也用全局方案出声
+        （面板要能试听"还没绑定的方案"）。
+
+        引擎决策已全部交给 `router`：这里只做"参数层面的合并"（语言 / 音色 /
+        数值 / 参考音频）。改造前这些逻辑与引擎分支交织在一个 158 行函数里，
+        加一个方案就要重算整棵树。
         """
         s = self.settings
-        plan = resolve_plan(s)
+        plan = self.effective_plan()
         sources: dict[str, str] = {}
         binding, profile = self._profile_for(character_id)
         req = {k: v for k, v in (overrides or {}).items() if v is not None}
 
-        # --- 引擎 ---
-        # 优先级：本次请求 > 角色档案 > 方案预设。
-        # 档案高于方案是刻意的：档案是"这个角色就用这套声音"的明确声明，
-        # 若让全局方案反过来覆盖它，切换方案会把所有角色音色一起冲掉。
-        eng = (engine or "").strip().lower()
-        if eng in (ENGINE_EDGE, ENGINE_AUDIO8):
-            sources["engine"] = "本次请求"
-        elif profile and profile.get("engine"):
-            eng = str(profile["engine"])
-            sources["engine"] = "角色档案"
-        else:
-            eng = plan.engine
-            sources["engine"] = f"方案预设({plan.id})"
-        # 例外：方案本身的语义就是"别用 Audio8"（edge_light 免 GPU / clip_only 只播原声）。
-        # 此时哪怕档案写了 audio8 也压回 Edge——用户选这个方案的理由通常是显存被占，
-        # 不把它当建议而继续抢显存，方案就形同虚设。
-        if plan.engine == ENGINE_EDGE and eng == ENGINE_AUDIO8 and not (engine or "").strip():
-            eng = ENGINE_EDGE
-            sources["engine"] = f"方案预设({plan.id}) 强制免 GPU"
-
-        # 总闸：voice_engine 未切到 audio8 时，任何方案都不许把请求打到 GPU 服务。
-        # 这条是"零回归"的关键——默认配置（voice_engine=edge）下行为必须与
-        # 改造前一致，即使默认方案是 audio8_clone；否则用户只是升级了版本，
-        # 语音就在没人要求的情况下开始抢显存、变音色。
-        configured = self.effective_engine()
-        if configured == ENGINE_EDGE and eng == ENGINE_AUDIO8 and not (engine or "").strip():
-            eng = ENGINE_EDGE
-            sources["engine"] = "全局配置(voice_engine=edge) 未启用 Audio8"
-        elif configured == "auto" and eng == ENGINE_AUDIO8 and not (
-            self.registry.audio8.available()
-        ):
-            eng = ENGINE_EDGE
-            sources["engine"] = "引擎=auto 且 Audio8 未配置，使用 Edge"
+        # --- 引擎（规则表，唯一出口）---
+        decision = self.route(engine=engine, character_id=character_id)
+        eng = decision.engine
+        sources["engine"] = decision.source
 
         # --- 语言 ---
         # 三层来源都要收窄：面板传 "zh" 而允许集合只有 en 时，
@@ -426,10 +439,10 @@ class VoiceService:
         elif profile and profile.get("voice_id"):
             voice_id, sources["voice_id"] = str(profile["voice_id"]), "角色档案"
         elif eng == ENGINE_EDGE and lang == "zh":
-            voice_id = str(getattr(s, "edge_tts_default_voice", "") or "")
+            voice_id = self.voice.edge.default_voice_zh
             sources["voice_id"] = "全局默认"
         elif eng == ENGINE_EDGE and lang == "en":
-            voice_id = str(getattr(s, "qq_voice_tts_voice_en", "en-US-AriaNeural") or "")
+            voice_id = self.voice.edge.default_voice_en
             sources["voice_id"] = "全局默认"
         else:
             sources["voice_id"] = "引擎默认"
@@ -447,39 +460,9 @@ class VoiceService:
             sources["params"] = "本次请求"
 
         # --- 参考音频（克隆）---
-        reference_id = ""
-        if plan.allow_clone:
-            reference_id = str(
-                req.get("reference_id")
-                or (profile.get("reference_id") if profile else "")
-                or ""
-            ).strip()
-            if reference_id:
-                sources["reference"] = (
-                    "本次请求" if req.get("reference_id") else "角色档案"
-                )
-        reference_path = ""
-        reference_text = ""
-        if reference_id:
-            p = self.profiles.reference_audio_path(reference_id)
-            if p is not None:
-                reference_path = str(p)
-            else:
-                # 参考音频丢了 → 明确降级并记录，而不是悄悄用通用音色顶替后
-                # 让用户以为克隆还在生效。
-                logger.warning(
-                    "声音中心：参考音频 %s 缺失，本次按无参考合成（音色会变）",
-                    reference_id,
-                )
-                sources["reference"] = "参考音频缺失（已降级）"
-                reference_id = ""
-            meta = self.profiles.get_reference_meta(reference_id) if reference_id else None
-            if meta:
-                reference_text = str(
-                    req.get("reference_text")
-                    or (profile.get("reference_text") if profile else "")
-                    or ""
-                ).strip()
+        reference_id, reference_path, reference_text = self._resolve_reference(
+            req=req, plan=plan, profile=profile, sources=sources
+        )
 
         # 高级参数只保留引擎确实支持的键
         allowed = set(audio8_supported_params(s)) if eng == ENGINE_AUDIO8 else set()
@@ -504,7 +487,55 @@ class VoiceService:
             extra=extra,
             profile_id=str((binding or {}).get("profile_id") or ""),
             sources=sources,
+            chain=decision.chain,
+            allow_synthesis=decision.allow_synthesis,
+            route_rule=decision.rule,
         )
+
+    def _resolve_reference(
+        self,
+        *,
+        req: dict[str, Any],
+        plan: VoicePlan,
+        profile: dict | None,
+        sources: dict[str, str],
+    ) -> tuple[str, str, str]:
+        """解析参考音频（零样本克隆素材）。
+
+        参考音频丢了 → **明确降级并记录**，而不是悄悄用通用音色顶替后让用户以为
+        克隆还在生效。这是本模块最重要的一条"不静默"约定。
+        """
+        if not plan.allow_clone:
+            # 方案的语义就是"不用克隆"（如纯预设音色 / Edge 轻量）
+            return "", "", ""
+        reference_id = str(
+            req.get("reference_id")
+            or (profile.get("reference_id") if profile else "")
+            or ""
+        ).strip()
+        if reference_id:
+            sources["reference"] = "本次请求" if req.get("reference_id") else "角色档案"
+        reference_path = ""
+        reference_text = ""
+        if not reference_id:
+            return reference_id, reference_path, reference_text
+
+        p = self.profiles.reference_audio_path(reference_id)
+        if p is None:
+            logger.warning(
+                "声音中心：参考音频 %s 缺失，本次按无参考合成（音色会变）", reference_id
+            )
+            sources["reference"] = "参考音频缺失（已降级）"
+            return "", "", ""
+        reference_path = str(p)
+        meta = self.profiles.get_reference_meta(reference_id)
+        if meta:
+            reference_text = str(
+                req.get("reference_text")
+                or (profile.get("reference_text") if profile else "")
+                or ""
+            ).strip()
+        return reference_id, reference_path, reference_text
 
     # ── 合成 ──
     async def synthesize(
@@ -521,13 +552,17 @@ class VoiceService:
 
         回退链：主引擎失败（可重试类错误）→ 依配置回退 Edge。
         参数类错误（4xx / 非法 voice）不回退：换引擎只会换个音色继续错。
+
+        调度：真正的执行发生在 `queue.SynthesisQueue` 里（单槽、背压、合并）。
+        本方法只负责"算参数 → 查缓存 → 交给队列 → 写缓存"。
         """
         clean = " ".join((text or "").split())
         if not clean:
             raise VoiceEngineError("文本为空", retryable=False)
-        if len(clean) > _MAX_TEXT_CHARS:
+        limit = self.voice.limits.max_text_chars
+        if len(clean) > limit:
             raise VoiceEngineError(
-                f"文本过长（{len(clean)} 字，上限 {_MAX_TEXT_CHARS}）", retryable=False
+                f"文本过长（{len(clean)} 字，上限 {limit}）", retryable=False
             )
 
         params = self.resolve_params(
@@ -536,10 +571,9 @@ class VoiceService:
             engine=engine,
             language=language,
         )
-        # 方案 E「仅游戏原声 / 静音」的语义就是不合成新语音。它 engine 字段填 edge 只是
-        # 为了能力查询有东西可显示，若照它去调 Edge 就会"选了静音却有人说话"。
-        # 本次请求显式指定引擎（面板试听/诊断）时仍然放行——那是用户明确要听音色。
-        if not (engine or "").strip() and self.effective_plan().id == "clip_only":
+        # 方案 E「仅游戏原声 / 静音」的语义就是不合成新语音（见 router 的
+        # plan-clip-only 规则：本次请求显式指定引擎时仍然放行）。
+        if not params.allow_synthesis:
             raise VoiceEngineError(
                 "当前方案为「仅游戏原声 / 静音」，不合成新语音；"
                 "如需合成请在合成参数页改用其他方案",
@@ -556,44 +590,62 @@ class VoiceService:
             reference_text=params.reference_text,
             extra=params.extra,
         )
-        cache_key = self._cache_key(req, params)
+        cache_key = self.cache.key(req, params)
         if use_cache:
-            cached = self._cache_get(cache_key, params)
+            cached = self.cache.get(cache_key, params)
             if cached is not None:
                 logger.debug("声音中心缓存命中：%s…", clean[:24])
                 return cached
 
-        chain = self._engine_chain(params.engine)
-        last_error: Exception | None = None
         epoch = self._interrupt_epoch
+        job = self.queue.make_job(clean, engine=params.engine, params=params)
+        result = await self.queue.submit(
+            job,
+            epoch=epoch,
+            is_stale=self._is_stale,
+            work=lambda: self._run_chain(req, params.chain, epoch),
+        )
+        if use_cache:
+            self.cache.put(cache_key, result)
+        return result
+
+    async def _run_chain(
+        self, req: SynthRequest, chain: tuple[str, ...], epoch: int
+    ) -> SynthResult:
+        """按回退链依次尝试引擎（在队列槽位内执行）。"""
+        last_error: Exception | None = None
         for idx, name in enumerate(chain):
             eng = self.registry.get(name)
             if eng is None or not eng.available():
                 last_error = VoiceEngineError(f"引擎 {name} 不可用", retryable=True)
                 continue
             # 排队期间用户点了"停止" → 直接放弃，不浪费一次显存推理
-            if self._interrupt_epoch != epoch:
-                raise VoiceEngineError("已被用户停止", retryable=False)
+            if self._is_stale(epoch):
+                raise SynthesisCancelled("已被用户停止")
             try:
                 result = await eng.synthesize(req)
             except VoiceEngineError as exc:
                 last_error = exc
-                logger.warning("声音中心：引擎 %s 失败（%s），%s",
-                               name, exc, "尝试回退" if idx + 1 < len(chain) else "无可用回退")
+                logger.warning(
+                    "声音中心：引擎 %s 失败（%s），%s",
+                    name,
+                    exc,
+                    "尝试回退" if idx + 1 < len(chain) else "无可用回退",
+                )
                 if not exc.retryable:
                     raise
                 # 这次失败很可能就是用户点"停止"引起的（推理被我方叫停）。
                 # 此时绝不能落到回退链——用户等的是"停下来"，
                 # 不是换个人接着说话。
-                if self._interrupt_epoch != epoch:
-                    raise VoiceEngineError("已被用户停止", retryable=False) from exc
+                if self._is_stale(epoch):
+                    raise SynthesisCancelled("已被用户停止") from exc
                 continue
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning("声音中心：引擎 %s 未预期异常：%s", name, exc)
                 continue
             if idx > 0:
-                result = SynthResult(
+                return SynthResult(
                     audio=result.audio,
                     media_type=result.media_type,
                     engine=result.engine,
@@ -603,8 +655,6 @@ class VoiceService:
                     fallback=True,
                     fallback_reason=f"{chain[0]} 失败后回退（{last_error}）",
                 )
-            if use_cache:
-                self._cache_put(cache_key, result)
             return result
 
         raise VoiceEngineError(
@@ -612,17 +662,138 @@ class VoiceService:
             retryable=True,
         )
 
-    def _engine_chain(self, primary: str) -> list[str]:
-        """本次实际尝试顺序。
+    # ── 流式编排（切句 / 原声优先 / 打点）──
+    async def speak(
+        self,
+        text_iter: AsyncIterator[str],
+        *,
+        character_id: str = "",
+        overrides: dict[str, Any] | None = None,
+        engine: str = "",
+        language: str = "",
+    ) -> AsyncIterator[Any]:
+        """把增量文本流变成音频块流（切句 + 单槽排队 + 打点）。
 
-        与 registry.resolve_chain() 的区别：这里已知本次解析出的主引擎，
-        回退目标固定为 Edge（且受 voice_fallback_edge 控制）。
+        用途：`prefer_clip` 方案与"边生成边出声"。句级切分是 **TTFA 优化**
+        （总时长略增换首音频大幅提前），默认关闭，见 VoiceSettings.segment_by_sentence。
         """
-        chain = [primary]
-        fallback_on = self.effective_fallback()
-        if primary == ENGINE_AUDIO8 and fallback_on:
-            chain.append(ENGINE_EDGE)
-        return chain
+        from .pipeline import SpeechPipeline
+
+        params = self.resolve_params(
+            character_id=character_id,
+            overrides=overrides,
+            engine=engine,
+            language=language,
+        )
+        if not params.allow_synthesis:
+            raise VoiceEngineError(
+                "当前方案为「仅游戏原声 / 静音」，不合成新语音", retryable=False
+            )
+        prefer_clip = self.effective_plan().prefer_clip
+
+        def synth_one(sentence: str) -> Any:
+            req = SynthRequest(
+                text=sentence,
+                voice_id=params.voice_id,
+                speed=params.speed,
+                pitch=params.pitch_hz,
+                volume=params.volume,
+                language=params.language,
+                reference_path=params.reference_path,
+                reference_text=params.reference_text,
+                extra=params.extra,
+            )
+            cache_key = self.cache.key(req, params)
+            cached = self.cache.get(cache_key, params)
+            if cached is not None:
+                return _ready(cached)
+
+            async def _do() -> SynthResult:
+                result = await self._run_chain(req, params.chain, self._interrupt_epoch)
+                self.cache.put(cache_key, result)
+                return result
+
+            return _do()
+
+        pipeline = SpeechPipeline(
+            queue=self.queue,
+            synth_fn=lambda sentence: synth_one(sentence),
+            clip_fn=self._clip_for(sentence_hint=None) if prefer_clip else None,
+            segment_by_sentence=self.voice.segment_by_sentence,
+            engine_fingerprint=lambda: params.engine,
+        )
+        epoch = self._interrupt_epoch
+        async for chunk in pipeline.speak(
+            text_iter,
+            epoch=epoch,
+            is_stale=self._is_stale,
+            prefer_clip=prefer_clip,
+        ):
+            yield chunk
+
+    def _clip_for(self, sentence_hint: str | None):
+        """原声库零 GPU 查询回调（`prefer_clip` 方案用）。
+
+        命中判据刻意保守：只用**整句完全相等**去匹配切片字幕。原因：
+        语音切片是游戏里已经录好的人声，把一句新台词"近似匹配"到一句意思不同
+        的原声上，比不出声更糟（用户会听到一句答非所问的话）。
+        真正需要模糊匹配时应由 emotion/slot 判定层决定，不在这一层猜。
+        """
+        from .clip_store import ClipStore
+
+        root = _voice_assets_root()
+        if root is None:
+            return None
+        indexes: dict[str, dict[str, Any]] = {}
+
+        def lookup(sentence: str) -> SynthResult | None:
+            target = (sentence or "").strip()
+            if not target:
+                return None
+            lang = self.effective_language()
+            for manifest in sorted(root.glob("*/manifest.json")):
+                key = str(manifest)
+                if key not in indexes:
+                    try:
+                        store = ClipStore(manifest)
+                    except (OSError, ValueError) as exc:
+                        logger.debug("原声库加载失败（%s）：%s", manifest, exc)
+                        indexes[key] = {}
+                        continue
+                    by_text: dict[str, Any] = {}
+                    for entry in store.clips.values():
+                        if entry.lang != lang:
+                            continue
+                        text = str((entry.subtitle or {}).get(lang) or "").strip()
+                        if text and text not in by_text:
+                            by_text[text] = entry
+                    indexes[key] = {"store": store, "by_text": by_text}
+                pack = indexes[key]
+                store = pack.get("store")
+                entry = (pack.get("by_text") or {}).get(target)
+                if store is None or entry is None:
+                    continue
+                try:
+                    audio = store.read_bytes(entry)
+                except OSError as exc:
+                    logger.debug("原声切片读取失败：%s", exc)
+                    continue
+                return SynthResult(
+                    audio=audio,
+                    media_type="audio/mpeg",
+                    engine="clip",
+                    voice_id=f"clip:{entry.id}",
+                    params={"cached": False, "source": "clip"},
+                    elapsed_ms=0,
+                )
+            return None
+
+        return lookup
+
+    # ── 队列视图 ──
+    def queue_snapshot(self) -> dict[str, Any]:
+        """面板/诊断页的队列视图：depth / inflight / 排队耗时 / 拒绝数。"""
+        return self.queue.snapshot().as_dict()
 
     # ── 能力/诊断 ──
     def capabilities(self) -> dict[str, Any]:
@@ -660,12 +831,16 @@ class VoiceService:
                 for p in VOICE_PLANS.values()
             ],
             "limits": {
-                "max_text_chars": _MAX_TEXT_CHARS,
-                "ref_max_bytes": getattr(s, "voice_ref_max_bytes", 0),
-                "ref_min_sec": getattr(s, "voice_ref_min_sec", 3.0),
-                "ref_max_sec": getattr(s, "voice_ref_max_sec", 60.0),
+                "max_text_chars": self.voice.limits.max_text_chars,
+                "ref_max_bytes": self.voice.limits.ref_max_bytes,
+                "ref_min_sec": self.voice.limits.ref_min_sec,
+                "ref_max_sec": self.voice.limits.ref_max_sec,
+                "queue_max_depth": self.voice.limits.queue_max_depth,
             },
             "tts_backend_enabled": bool(getattr(s, "tts_backend_enabled", False)),
+            # 路由规则表自描述：面板/诊断可显示"为什么这次用了这个引擎"
+            "routes": voice_router.describe(),
+            "queue": self.queue_snapshot(),
         }
 
     async def audio8_status(self) -> dict[str, Any]:
@@ -676,17 +851,18 @@ class VoiceService:
             "probe": probe,
             "base_url": eng.base_url,
             "endpoint": eng.endpoint() if eng.base_url else "",
-            "model": getattr(self.settings, "voice_audio8_model", ""),
-            "max_concurrency": int(
-                getattr(self.settings, "voice_audio8_max_concurrency", 1)
-            ),
+            "model": self.voice.audio8.model,
+            # 单卡串行约束未变：提高这个值不是加速而是 OOM
+            "max_concurrency": self.voice.audio8.max_concurrency,
+            # 服务端一次 POST 返回整段字节，没有流式能力（不要假设 synthesize_stream）
             "streaming": False,
-            "supported_params": list(audio8_supported_params(self.settings)),
+            "supported_params": list(self.voice.audio8.supported_params),
             "process": self.audio8_process.status(),
             "process_note": self.audio8_process.rusage_note(),
             "cache": self.cache_stats(),
             "runtime": self.runtime_settings(),
             "interrupt_epoch": self._interrupt_epoch,
+            "queue": self.queue_snapshot(),
         }
 
     # ── 原声库（游戏角色原配音统一管理）──
@@ -726,8 +902,6 @@ class VoiceService:
             clips = raw.get("clips") or []
             # 原声库按"磁盘上有什么"统计，不受合成语言收窄影响：
             # 这些是已经录好的真人切片，跟"TTS 该用哪套音色"是两件事。
-            # 早先这里跟着 allowed_languages 过滤，结果把桌面宠物与 QQ 的
-            # 中英配音切换一起关掉了——用户要的是合成只出英文，不是删掉中文原声。
             langs = [
                 lang
                 for lang in _ALL_LANGUAGES
@@ -768,7 +942,8 @@ class VoiceService:
         # 原声库按磁盘实际情况列出，不受合成语言收窄影响（见 list_clip_characters）。
         # 空 lang 表示"全部语言"。
         present_langs = tuple(
-            lang for lang in _ALL_LANGUAGES
+            lang
+            for lang in _ALL_LANGUAGES
             if any(c.lang == lang for c in store.clips.values())
         )
         want_lang = (lang or "").strip().lower()
@@ -811,170 +986,30 @@ class VoiceService:
             "clips": items,
         }
 
-    # ── 磁盘缓存 ──
+    # ── 磁盘缓存（实现在 cache.py，这里保留原方法签名）──
     def _cache_key(self, req: SynthRequest, params: EffectiveParams) -> str:
-        """缓存键：模型身份 + 参考音频摘要 + 全部生效参数 + 文本。
-
-        为什么必须含模型身份：换模型（或换 revision）后音色全变，若键里没有
-        模型，"升级后还是老声音"会成为极难排查的问题。
-        """
-        s = self.settings
-        model_identity = "|".join(
-            [
-                str(params.engine),
-                str(getattr(s, "voice_audio8_model", "")),
-                str(getattr(s, "voice_audio8_response_format", "")),
-                # 参数映射会改变服务端行为（同一声音用不同字段可能落到不同分支）
-                str(getattr(s, "voice_audio8_param_map", "")),
-            ]
-        )
-        ref_digest = ""
-        if req.reference_path:
-            meta = self.profiles.get_reference_meta(params.reference_id) if params.reference_id else None
-            if meta and meta.get("sha256"):
-                ref_digest = str(meta["sha256"])
-            else:
-                # 没有 meta（手工放置的文件）时退化为路径 + 文件大小，仍能区分不同素材
-                try:
-                    st = Path(req.reference_path).stat()
-                    ref_digest = f"{req.reference_path}:{st.st_size}"
-                except OSError:
-                    ref_digest = req.reference_path
-        blob = repr(
-            {
-                "model": model_identity,
-                "params": params.cache_fingerprint(),
-                "ref": ref_digest,
-                "text": req.text,
-            }
-        )
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
-    def _cache_path(self, key: str, media_type: str) -> Path:
-        ext = {
-            "audio/mpeg": ".mp3",
-            "audio/wav": ".wav",
-            "audio/ogg": ".ogg",
-            "audio/flac": ".flac",
-        }.get(media_type, ".bin")
-        return self.profiles.cache_dir / f"{key}{ext}"
-
-    def _load_cache_index(self) -> None:
-        """启动时扫一遍缓存目录，重建索引与容量统计。
-
-        只索引文件不校验内容：缓存是可丢的（丢了就重新合成），校验成本不值得。
-        """
-        try:
-            files = list(self.profiles.cache_dir.glob("*"))
-        except OSError:
-            return
-        total = 0
-        for f in files:
-            if not f.is_file() or f.suffix == ".tmp":
-                continue
-            try:
-                size = f.stat().st_size
-            except OSError:
-                continue
-            self._cache_index[f.stem] = f
-            total += size
-        self._cache_bytes = total
+        return self.cache.key(req, params)
 
     def _cache_get(self, key: str, params: EffectiveParams) -> SynthResult | None:
-        path = self._cache_index.get(key)
-        if path is None:
-            return None
-        try:
-            audio = path.read_bytes()
-            # 顺手更新 mtime：LRU 淘汰依据（不 touch 会退化成 FIFO，把热数据淘汰掉）
-            path.touch()
-        except OSError:
-            self._cache_index.pop(key, None)
-            return None
-        if not audio:
-            return None
-        media_type = {
-            ".mp3": "audio/mpeg",
-            ".wav": "audio/wav",
-            ".ogg": "audio/ogg",
-            ".flac": "audio/flac",
-        }.get(path.suffix, "application/octet-stream")
-        # 溯源信息不能因为走了缓存就丢掉：缓存键里本来就含引擎/档案/参考音频摘要，
-        # 所以按当前 params 重建出来的"谁的声音"与当初合成时是同一份。
-        # （之前这里硬写 engine="cache"、voice_id=""，面板对重复播放的句子就
-        #   显示不出用的是克隆还是默认音色，看起来像"绑定失效了"。）
-        return SynthResult(
-            audio=audio,
-            media_type=media_type,
-            engine=params.engine,
-            voice_id=_voice_label(params, self.settings),
-            params={
-                "speed": params.speed,
-                "pitch_hz": params.pitch_hz,
-                "volume": params.volume,
-                "language": params.language,
-                "reference": bool(params.reference_path),
-                "cached": True,
-            },
-            elapsed_ms=0,
-        )
+        return self.cache.get(key, params)
 
     def _cache_put(self, key: str, result: SynthResult) -> None:
-        path = self._cache_path(key, result.media_type)
-        try:
-            tmp = path.with_suffix(path.suffix + ".tmp")
-            tmp.write_bytes(result.audio)
-            tmp.replace(path)
-        except OSError as exc:
-            logger.debug("声音中心：缓存写入失败（忽略）：%s", exc)
-            return
-        self._cache_index[key] = path
-        self._cache_bytes += len(result.audio)
-        self._evict_if_needed()
+        self.cache.put(key, result)
 
-    def _evict_if_needed(self) -> None:
-        limit = int(getattr(self.settings, "voice_cache_max_bytes", 512 * 1024 * 1024))
-        if self._cache_bytes <= limit:
-            return
-        # 按 mtime 从旧到新淘汰（_cache_get 会 touch，所以这是 LRU 而非 FIFO）
-        entries: list[tuple[float, str, Path]] = []
-        for key, path in self._cache_index.items():
-            try:
-                entries.append((path.stat().st_mtime, key, path))
-            except OSError:
-                self._cache_index.pop(key, None)
-        entries.sort()
-        for _, key, path in entries:
-            if self._cache_bytes <= limit:
-                break
-            try:
-                size = path.stat().st_size
-                path.unlink()
-                self._cache_bytes -= size
-            except OSError:
-                pass
-            self._cache_index.pop(key, None)
+    def _evict_if_needed(self) -> None:  # 兼容旧调用点
+        self.cache.evict_if_needed()
+
+    def _load_cache_index(self) -> None:  # 兼容旧调用点
+        self.cache.load_index()
 
     def cache_stats(self) -> dict[str, Any]:
-        return {
-            "entries": len(self._cache_index),
-            "bytes": self._cache_bytes,
-            "limit_bytes": int(
-                getattr(self.settings, "voice_cache_max_bytes", 512 * 1024 * 1024)
-            ),
-            "dir": str(self.profiles.cache_dir),
-        }
+        return self.cache.stats()
 
     def clear_cache(self) -> int:
         """清空磁盘缓存，返回删除条数。"""
-        removed = 0
-        for key, path in list(self._cache_index.items()):
-            try:
-                if path.is_file():
-                    path.unlink()
-                    removed += 1
-            except OSError:
-                pass
-            self._cache_index.pop(key, None)
-        self._cache_bytes = 0
-        return removed
+        return self.cache.clear()
+
+
+async def _ready(result: SynthResult):
+    """把一个已就绪的结果包成可 await 的对象（让 pipeline 的回调形状统一）。"""
+    return result
