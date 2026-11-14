@@ -21,9 +21,17 @@ export function esc(value) {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * ⚠️ 命名陷阱备忘：原各文件里的 `$()` 是**按 id 取元素**的本地 helper
+ * （`document.getElementById`），不是 querySelector。
+ * 本模块的 `$` 遵循 jQuery 惯例是 querySelector，两者语义不同。
+ * 迁移旧代码时一律用 byId()，不要用 $()。这个坑实际踩到过：
+ * knowledge.js 的 `$("kb-backdrop")` 迁成 `$("kb-backdrop")`（无 #）后返回 null，
+ * 面板静默打不开且无报错。
+ */
+export const byId = (id) => document.getElementById(id);
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-export const byId = (id) => document.getElementById(id);
 
 /**
  * 建元素。

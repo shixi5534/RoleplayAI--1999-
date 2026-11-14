@@ -202,6 +202,10 @@
         <label class="kb-ns-label">命名空间
           <select id="kb-ns" class="kb-ns-select"></select>
         </label>
+        <!-- 知识通道切换容器：由 domains/knowledge 动态填充。
+             后端 /api/knowledge/channels 未实现时，这里渲染为禁用的下拉 +
+             「该功能需升级后端」说明（不隐藏，否则用户以为从没有过这功能）。 -->
+        <span class="kb-channels" id="kb-channels"></span>
         <span class="kb-count" id="kb-count"></span>
         <button class="clear-btn kb-refresh-btn" id="kb-refresh" type="button" title="刷新">↻ 刷新</button>
       </div>
@@ -336,8 +340,9 @@
   <script src="./js/chat.js?v=12"></script>
   <!-- 声音中心弹层(顶栏「声音中心」按钮;独立外置文件以符合 CSP script-src 'self') -->
   <script src="./js/voice-center.js?v=1"></script>
-  <!-- 知识库管理弹层(独立外置文件以符合 CSP script-src 'self') -->
-  <script src="./js/knowledge.js?v=1"></script>
+  <!-- 知识库管理弹层(独立外置文件以符合 CSP script-src 'self')
+       v?=1 → 模块化后走 domains/knowledge/index.js -->
+  <script type="module" src="./js/domains/knowledge/index.js?v=2"></script>
   <!-- 桌面宠物桥接(顶栏按钮:探测/唤起) -->
   <script src="./js/desktop-pet.js?v=4"></script>
   <!-- 布局交互(分栏拖拽 / HUD 折叠 / 窄屏抽屉):独立外置文件以符合 CSP script-src 'self' -->
