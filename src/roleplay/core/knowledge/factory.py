@@ -150,6 +150,38 @@ DEFAULT_ENABLED_CHANNELS: tuple[str, ...] = (
 )
 
 
+#: 首次启动**永不**自动勾选的通道。目前只有 web：它每轮发真实网络请求且会写库。
+_NEVER_AUTOSEED: frozenset[str] = frozenset({"web"})
+
+
+def _seed_enabled(reg: ChannelRegistry) -> list[str]:
+    """首次启动的种子勾选：只勾**当前真的可用**的通道。
+
+    为什么不能直接用 DEFAULT_ENABLED_CHANNELS 常量：
+        那个常量是"这台机器上可能存在哪些层"的全集，而 `available` 取决于
+        .env 开关 + 离线构建产物是否就位。实测踩到过：`ROLEPLAY_PLOT_GRAPH_ENABLED=false`
+        时 plot_graph 未装配（available=False），但默认种子仍把它列进 enabled，
+        面板于是显示"已勾选但不可用"——用户看到的是自相矛盾的状态，
+        既不知道该改 .env 还是该跑构建脚本。
+
+        正确语义：勾选 = 用户的意图，可用 = 事实。首次启动时没有用户意图，
+        就按事实来（只勾可用的）；用户之后显式勾了不可用的通道，则保留其意图
+        并在面板标注"需要先构建"（这是 set_enabled 的职责，不在这里覆盖）。
+
+    为什么 web 永不预勾：它是每轮都发真实网络请求、还会往知识库写数据的那条。
+        原编排器由请求体 `use_web` 单轮控制，默认关。自动勾上等于把"每轮联网"
+        变成默认行为——既是性能问题（联网 1-3s）也是隐私边界问题。
+        "可用"不等于"应该默认开"，这条通道必须由用户显式打开。
+
+    lore_vector 永远可用，即便它因故不可用也会被保留——否则首次启动会出现
+    "一条都没勾"的空面板，比"勾了但不可用"更难理解。
+    """
+    usable = [d.name for d in reg.list_channels() if d.available and d.name not in _NEVER_AUTOSEED]
+    if "lore_vector" not in usable:
+        usable.insert(0, "lore_vector")
+    return usable
+
+
 def build_channel_registry(
     settings: Settings | None = None,
     *,
@@ -185,6 +217,9 @@ def build_channel_registry(
     reg.register(LoreGraphChannel(graph_registry, retrieval=retrieval))
     reg.register(CompendiumChannel(compendium, retrieval=retrieval))
     reg.register(WebChannel(kb, web_search, retrieval=retrieval))
+    # 种子必须在**全部通道注册完之后**算：_seed_enabled 要看 available()，
+    # 而 available() 依赖适配器持有的 registry 是否装配成功。
+    reg.apply_default_if_unset(_seed_enabled(reg))
     return reg
 
 

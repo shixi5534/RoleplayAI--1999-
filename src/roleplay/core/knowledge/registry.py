@@ -102,6 +102,25 @@ class ChannelRegistry:
         enabled = set(self._enabled)
         return [n for n in self._order if n in enabled]
 
+    def apply_default_if_unset(self, names: list[str]) -> None:
+        """仅当**用户从未做过选择**时种入默认勾选。
+
+        为什么必须在全部通道注册完之后调用：默认勾选要按 available() 计算，
+        而 available() 依赖适配器持有的 registry 是否装配成功。实测踩到过：
+        `ROLEPLAY_PLOT_GRAPH_ENABLED=false` 时 plot_graph 未装配（available=False），
+        若仍预勾它，面板显示"已勾选但不可用"——用户看到自相矛盾的状态，
+        既不知道改 .env 还是跑构建脚本。
+
+        为什么必须"用户没选过"才种：config_path 已存在说明用户点过保存，
+        此时任何自动改动都会让"我明明全关了、重启又开了"变成现实——
+        这正是语音域把 engine 移出 runtime 可写集合要消灭的同类问题。
+        """
+        if self._config_path is not None and self._config_path.exists():
+            return
+        keep = set(n for n in names if n)
+        self._enabled = [n for n in self._order if n in keep]
+        self._default_enabled = list(self._enabled)
+
     def set_enabled(self, names: list[str]) -> list[str]:
         """写入启用集合并落盘。**立即生效**：后续 `retrieve()` 立刻按新集合跑。
 
