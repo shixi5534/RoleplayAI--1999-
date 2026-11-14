@@ -84,6 +84,16 @@ class RetrievalContext:
 
     `enabled_channels is None` 表示"用配置默认"，空列表表示"显式全关"——
     这两者语义不同，不要合并。
+
+    `character_card` 为什么在这里（2026-11-14 知识库通道化时新增，纯加法）：
+        有两条通道**必须拿到角色卡**才能保持既有行为——
+          · 向量通道：`resolve_knowledge_namespaces(card, cid)` 按卡的 knowledge_scope
+            决定检索哪些命名空间（人设资料 / 记忆 / 联网）；
+          · 图 RAG 通道：`role_names_from_card(card)` 取「她」的全部称呼，用于在场重排。
+        不放进上下文，适配器就只能靠闭包/全局变量偷偷带卡，那会让同一条通道
+        在不同调用点行为不一致——比多一个字段难查得多。
+        类型用 `object`：types 层零依赖，不能 import models.character；
+        取用方自己按鸭子类型读字段（`getattr(card, "knowledge_scope", None)`）。
     """
 
     query: str
@@ -92,6 +102,7 @@ class RetrievalContext:
     max_chunks: int = 8
     context_max_chars: int = 4000
     language: str = ""
+    character_card: object | None = None
 
 
 class VectorStore(ABC):

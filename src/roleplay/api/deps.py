@@ -156,6 +156,44 @@ def get_long_term_memory_dep(request: Request) -> LongTermMemory:
     return get_services_dep(request).long_term_memory
 
 
+def get_channel_registry_dep(request: Request):
+    """知识通道路由注册表（`/api/knowledge/channels` 的用例入口）。
+
+    为什么这个函数必须放在 deps.py 而不是 knowledge.py：
+        `scripts/check_layers.py` 的 `api-no-deep-internals` 规则要求「API 路由应经
+        deps 取用例」，deps.py 是**唯一豁免的组合根**。在路由文件里 import
+        `core.knowledge.factory` 会新增违规（实测已有 6 处在 knowledge.py，
+        基线只准降），而这里的 +3 行零违规——规则指向的写法恰好也更对：
+        注册表的构建属于装配，不属于 HTTP 层。
+
+    回退语义与 `get_services_dep` 一致：app.state 未注入时用 `build_services()`
+    缓存进 app.state，避免每次请求重建 5 条通道（compendium 首次会读 11.5MB 图）。
+    """
+    svc = get_services_dep(request)
+    channels = getattr(svc, "channels", None)
+    if channels is not None:
+        return channels
+    # 极端情况：services 是外部手工构造的（`KnowledgeServices` 的 channels 有默认值
+    # None，41 个脚本建它时不一定给）。此时用**已经装好的那批 store** 现场装配一个
+    # 并缓存 —— 不要重新 build_services()，那会再建一套向量库/嵌入器并造成两套实例
+    # （写入互相不可见，是 deps.py 早就踩过的坑，见 get_orchestrator_dep 注释）。
+    from ..core.knowledge.factory import build_channel_registry
+
+    cached = getattr(request.app.state, "knowledge_channels", None)
+    if cached is None:
+        cached = build_channel_registry(
+            get_settings(),
+            kb=svc.knowledge_base,
+            web_search=svc.web_search,
+            memory_tier=svc.long_term_memory,
+            plot_graph=svc.plot_graph,
+            graph_registry=svc.graph_registry,
+            compendium=svc.compendium,
+        )
+        request.app.state.knowledge_channels = cached
+    return cached
+
+
 def get_voice_service_dep(
     request: Request, settings: Settings = Depends(get_settings)
 ) -> VoiceService:

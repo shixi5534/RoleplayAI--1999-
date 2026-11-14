@@ -2,12 +2,18 @@
 
 build_knowledge_base  : 嵌入器 + 落盘向量库。
 build_services        : 一次性装配「知识库 + 角色仓库 + 联网检索 + 长期记忆
-                        +（可选）剧情图谱注册表」，并把人设同步进知识库，
-                        供 lifespan / 依赖注入复用。
+                        +（可选）剧情图谱注册表 + **知识通道路由注册表**」，
+                        并把人设同步进知识库，供 lifespan / 依赖注入复用。
 
 剧情图谱（plot 层）与 lore 向量 RAG 相互独立：仅在 plot_graph_enabled 打开时
 装配注册表，且注册表只读自己的两个文件（plot_corpus_<cid>.json /
 plot_graph_<cid>.json），不触碰 KnowledgeBase。
+
+本模块是**知识库组合根**（列在 scripts/check_layers.py 的 EXEMPT 表中）：
+它是全项目唯一允许同时 new 出所有检索通道的地方。各通道的具体实现散在
+vector_store / plot_graph / graph_search / compendium_adapter / web_search，
+由这里的 `build_channel_registry` 包成适配器并注入 `ChannelRegistry`——
+于是编排器只需要认注册表，不必认五种实现。
 """
 from __future__ import annotations
 
@@ -16,6 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...config import Settings, get_settings
+from .channels.compendium import CompendiumChannel
+from .channels.lore_graph import LoreGraphChannel
+from .channels.lore_vector import LoreVectorChannel
+from .channels.plot_graph import PlotGraphChannel
+from .channels.web import WebChannel
 from .embedder import build_embedder
 from .vector_store import KnowledgeBase
 from .web_search import build_web_search
@@ -26,6 +37,7 @@ from .profile import UserProfile
 from .plot_graph import PlotGraphRegistry
 from .graph_ppr import parse_exempt_sources
 from .graph_search import GraphSearchRegistry
+from .registry import ChannelRegistry
 
 
 @dataclass
@@ -38,6 +50,9 @@ class KnowledgeServices:
     plot_graph: PlotGraphRegistry | None = None
     graph_registry: GraphSearchRegistry | None = None
     compendium: CompendiumRegistry | None = None
+    #: 知识通道路由注册表（5 条通道的启用集合 + 并行调度 + 热切换持久化）。
+    #: 追加在末尾并给默认值 None：41 个脚本 import 本模块，位置参数顺序不能动。
+    channels: ChannelRegistry | None = None
 
     async def aclose(self) -> None:
         """释放嵌入器等长生命周期资源（应用 shutdown 时调用）。"""
@@ -105,6 +120,10 @@ def build_services(settings: Settings | None = None) -> KnowledgeServices:
             )
         except Exception as exc:  # noqa: BLE001 —— 图 RAG 层永不拖垮主链路
             logging.getLogger(__name__).warning("图 RAG 注册表装配失败：%s", exc)
+    channels = build_channel_registry(
+        s, kb=kb, web_search=web_search, memory_tier=ltm,
+        plot_graph=plot_graph, graph_registry=graph_registry, compendium=compendium,
+    )
     return KnowledgeServices(
         knowledge_base=kb,
         character_store=character_store,
@@ -114,7 +133,59 @@ def build_services(settings: Settings | None = None) -> KnowledgeServices:
         plot_graph=plot_graph,
         graph_registry=graph_registry,
         compendium=compendium,
+        channels=channels,
     )
+
+
+#: 默认启用的通道集合（**只在从未写过 channels.json 时**作为种子，见 registry 注释）。
+#: 为什么是这四条不含 web：
+#:   · lore_vector 是主链路，关掉等于知识库整体失效；
+#:   · plot / lore_graph / compendium 只有在 .env 显式打开且数据构建过时才 available，
+#:     预勾选它们不会产生副作用（不可用即跳过），但能让用户一眼看到"我这台机器上有哪些层"；
+#:   · web **不预勾**：它是每轮都发真实网络请求、还会往知识库写数据的那条，
+#:     且原编排器由请求体 `use_web` 单轮控制。默认勾上等于把"每轮联网"变成默认行为，
+#:     这既是性能问题也是隐私边界问题，必须由用户显式打开。
+DEFAULT_ENABLED_CHANNELS: tuple[str, ...] = (
+    "lore_vector", "plot_graph", "lore_graph", "compendium",
+)
+
+
+def build_channel_registry(
+    settings: Settings | None = None,
+    *,
+    kb: KnowledgeBase | None = None,
+    web_search=None,
+    memory_tier=None,
+    plot_graph: PlotGraphRegistry | None = None,
+    graph_registry: GraphSearchRegistry | None = None,
+    compendium: CompendiumRegistry | None = None,
+) -> ChannelRegistry:
+    """装配通道路由注册表（知识库的组合根，与 build_services 同处一个豁免文件）。
+
+    为什么把"装配"和"检索"分开到这里：
+        通道适配器需要一个 `RetrievalSettings` 视图（而不是裸 Settings），
+        因为适配器的职责是"从自己的域配置取自己的参数"。这里做 `s.retrieval`
+        的切片，适配器就永远看不到 `settings.llm_xxx` 之类的无关字段。
+        这条边界让「加第 5 条通道」不必再碰 config.py 或编排器。
+    """
+    s = settings or get_settings()
+    # 域视图切片：适配器只看见检索域字段。Settings 字段名/env 名一个字没改，
+    # 这是纯读取（core/settings 的视图是纯切片，语义与 settings.xxx 等价）。
+    retrieval = s.retrieval
+
+    config_path = Path(s.knowledge_dir) / "channels.json"
+    reg = ChannelRegistry(
+        config_path=config_path,
+        default_enabled=list(DEFAULT_ENABLED_CHANNELS),
+    )
+    # 注册顺序 = 前端下拉顺序 = trace 顺序。刻意把 lore_vector 放第一位：
+    # 它是唯一"永远可用"的通道，其它三条依赖离线构建产物。
+    reg.register(LoreVectorChannel(kb, memory_tier=memory_tier, retrieval=retrieval))
+    reg.register(PlotGraphChannel(plot_graph, retrieval=retrieval))
+    reg.register(LoreGraphChannel(graph_registry, retrieval=retrieval))
+    reg.register(CompendiumChannel(compendium, retrieval=retrieval))
+    reg.register(WebChannel(kb, web_search, retrieval=retrieval))
+    return reg
 
 
 def _build_plot_embedder(s: Settings):

@@ -10,6 +10,12 @@
 - POST /api/knowledge/upload       multipart 文件上传导入（浏览器拖拽上传）
 - GET  /api/knowledge/plot-graph/stats   剧情图谱统计（独立于 lore 向量库）
 - GET  /api/knowledge/plot-graph/search  剧情图谱检索调试（实体链接 + PPR + 词法）
+- GET  /api/knowledge/channels      知识通道列表（启用/可用状态，供面板画切换控件）
+- PUT  /api/knowledge/channels      设置启用集合（立即生效 + 落盘 data/knowledge/channels.json）
+
+`/channels` 两条是 2026-11-14 新增的（原有 12 条路由的路径与形状一个都没动）：
+前端 `frontend/js/domains/knowledge/kb-api.js` 早已按本形状写好调用与 404 降级，
+所以响应体字段必须严格是 `{channels:[{name,label,kind,enabled,available,note}], active:[...]}`。
 """
 from __future__ import annotations
 
@@ -39,6 +45,7 @@ from ..core.knowledge.document_ingest import (
 from ..core.knowledge.ingest import ingest_web
 from ..core.knowledge.web_search import WebSearchPort
 from .deps import (
+    get_channel_registry_dep,
     get_knowledge_base_dep,
     get_settings_dep,
     get_web_search_dep,
@@ -230,6 +237,74 @@ async def plot_graph_stats(
     info = await asyncio.to_thread(reg.peek, character_id)
     info["enabled"] = bool(getattr(settings, "plot_graph_enabled", False))
     return info
+
+
+# ────────────────────── 知识通道（热切换）──────────────────────
+
+
+class ChannelsUpdateRequest(BaseModel):
+    """PUT /api/knowledge/channels 的请求体。
+
+    `enabled` 用 `list[str]` 而**不是**单个通道名：本设计是**多选**（5 条通道可同时开启，
+    各自贡献自己的块与预算）。前端 1.0 的 UI 还是单选下拉（后端此前不存在，它按
+    "通道=模式切换"猜的），所以这里兼容两种提交：
+      · `{"enabled": ["a","b"]}` → 标准多选（新前端）
+      · `{"active": "a"}`        → 旧前端单选，等价于 `enabled=["a"]`（见 active 字段）
+    """
+
+    enabled: list[str] | None = Field(
+        None, description="要启用的通道名列表；空数组 = 全部关闭"
+    )
+    # 旧前端（kb-panel.js）提交的是 {active: "<name>"}。保留兼容而不是直接 422：
+    # 前端已在线上跑着，接口先上后端时不能让旧页面报错。
+    active: str | None = Field(None, description="旧版单选字段，等价于 enabled=[active]")
+
+
+@router.get("/channels")
+async def list_channels(
+    channels=Depends(get_channel_registry_dep),
+    _: None = Depends(rate_limit),
+):
+    """知识通道列表 + 当前启用集合。
+
+    响应形状（前端契约，**改名即破前端**）：
+        {"channels": [{name,label,kind,kind_label,enabled,available,note}],
+         "active": ["lore_vector", ...]}
+    前端读 `data.channels`（数组）与 `data.active`。`enabled` 是用户勾选，
+    `available` 是本机能否跑；两者分开才能区分"没勾"与"勾了但跑不起来"。
+    """
+    return channels.describe()
+
+
+@router.put("/channels")
+async def update_channels(
+    body: ChannelsUpdateRequest,
+    channels=Depends(get_channel_registry_dep),
+    _: None = Depends(rate_limit),
+):
+    """设置启用集合并立即生效 + 落盘（data/knowledge/channels.json）。
+
+    "立即生效"的含义（这是本接口唯一有价值的承诺）：
+        落盘之后，**下一个请求**的检索就按新集合走。不需要重启、不需要重建编排器，
+        因为注册表对象是被 app.state 持有的单例，编排器拿到的是同一个引用。
+        这与语音域 runtime.json 的做法一致（优先级 runtime > .env，改完即生效）。
+
+    校验与错误：
+      · 未知通道名 → 422（不是静默丢弃：静默丢弃会让面板显示"已保存"而实际没启用）
+      · 空数组 → 允许（明确语义 = 全部关闭，见 registry.retrieve 的说明）
+    """
+    names = body.enabled
+    if names is None:
+        # 旧前端兼容：单选字段
+        active = (body.active or "").strip()
+        names = [active] if active else []
+    try:
+        applied = channels.set_enabled(names)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    payload = channels.describe()
+    logger.info("知识通道启用集合已更新：%s", applied)
+    return payload
 
 
 # ────────────────────── lore 知识图谱（GraphRAG 第三路检索） ──────────────────────
