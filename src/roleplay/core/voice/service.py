@@ -689,6 +689,11 @@ class VoiceService:
                 "当前方案为「仅游戏原声 / 静音」，不合成新语音", retryable=False
             )
         prefer_clip = self.effective_plan().prefer_clip
+        # epoch 必须在 speak() **开始**时固定：若在真正调用引擎时才读
+        # `self._interrupt_epoch`，用户在排队期间点了停止会让令牌已经前进，
+        # `_is_stale(epoch)` 反而判成"没被叫停"——barge-in 直接失效，
+        # 用户会听到本该停下的句子接着念完。
+        epoch = self._interrupt_epoch
 
         def synth_one(sentence: str) -> Any:
             req = SynthRequest(
@@ -708,7 +713,7 @@ class VoiceService:
                 return _ready(cached)
 
             async def _do() -> SynthResult:
-                result = await self._run_chain(req, params.chain, self._interrupt_epoch)
+                result = await self._run_chain(req, params.chain, epoch)
                 self.cache.put(cache_key, result)
                 return result
 
@@ -721,7 +726,6 @@ class VoiceService:
             segment_by_sentence=self.voice.segment_by_sentence,
             engine_fingerprint=lambda: params.engine,
         )
-        epoch = self._interrupt_epoch
         async for chunk in pipeline.speak(
             text_iter,
             epoch=epoch,

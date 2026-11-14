@@ -239,3 +239,52 @@ async def test_prefer_clip_ignored_when_no_library_hit() -> None:
     )
     chunks = [c async for c in pipe.speak(_stream(["Unknown."]), epoch=0, prefer_clip=True)]
     assert len(chunks) == 1 and chunks[0].source == "tts"
+
+
+# ── SpeechPipeline 与 VoiceService 的接缝 ──
+
+
+@pytest.mark.asyncio
+async def test_service_speak_barge_in_uses_epoch_at_start(tmp_path) -> None:
+    """回归：`VoiceService.speak` 必须在开始时固定 epoch。
+
+    曾经写成在真正调引擎时才读 `self._interrupt_epoch`——用户排队期间点了停止，
+    令牌前进后 `_is_stale(epoch)` 反而判成"没被叫停"，barge-in 直接失效，
+    用户会听到本该停下的句子继续念完。这里用真实 VoiceService 走一遍。
+    """
+    import dataclasses
+
+    from roleplay.config import Settings
+    from roleplay.core.voice.engine import SynthResult
+    from roleplay.core.voice.service import VoiceService
+
+    settings = Settings(
+        tts_backend_enabled=True,
+        voice_data_dir=str(tmp_path / "voice"),
+        voice_engine="audio8",
+        voice_language="en",
+        voice_plan="audio8_clone",
+        voice_audio8_base_url="http://127.0.0.1:9",
+        voice_audio8_timeout=1.0,
+        voice_audio8_queue_timeout=1.0,
+    )
+    svc = VoiceService(settings)
+    calls: list[str] = []
+
+    async def fake_synth(req):
+        calls.append(req.text)
+        # 第一句合成期间用户点了停止
+        svc.request_stop()
+        return SynthResult(
+            audio=b"a", media_type="audio/wav", engine="audio8", voice_id="v", elapsed_ms=1
+        )
+
+    # 绕开真实 HTTP：直接替换引擎对象的 synthesize
+    svc.registry.audio8.synthesize = fake_synth  # type: ignore[method-assign]
+    svc.registry.audio8.available = lambda: True  # type: ignore[method-assign]
+    # 打开切句，才能有"第一句之后还有句子"的场景
+    svc.voice = dataclasses.replace(svc.voice, segment_by_sentence=True)
+
+    chunks = [c async for c in svc.speak(_stream(["One. Two. Three."]))]
+    assert len(chunks) == 1, f"停止后不该继续投递，实际产出 {len(chunks)} 块"
+    assert calls == ["One."]
