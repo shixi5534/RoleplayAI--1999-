@@ -85,7 +85,7 @@
 
 | 指标 | 基线 | 当前 | 状态 |
 |---|---|---|---|
-| `pytest` 通过 | 1737 | **1816 passed / 8 skipped** | ✅ 只增不减 |
+| `pytest` 通过 | 1593 | **1825 passed / 8 skipped** | ✅ 只增不减 |
 | `check_layers` 违规 | 24 | **17** | ✅ 只降不升 |
 | 包名 / `roleplay.main:app` / src-layout | — | 未改 | ✅ |
 | 既有 API 路由路径 | — | 未改 | ✅ |
@@ -119,10 +119,10 @@ $env:PYTHONPATH="src"; $env:PYTHONIOENCODING="utf-8"
 
 | §11 顺序 | 动作 | 状态 |
 |---|---|---|
-| 0a | 补零测试模块的最小测试 | 🟡 部分（`api/voice`、`document_ingest` 已补；`voice_center`、`api/knowledge` 仍缺） |
+| 0a | 补零测试模块的最小测试 | ✅ `api/voice`、`document_ingest`、`api/knowledge`（含 14 条路由级验收）、`voice_center` 均已覆盖 |
 | 2 | 配置归属迁移 | 🟡 视图层完成（7 域 220 字段），字段归属迁移未动 |
 | 3 | 语音域 | ✅ 基本完成 |
-| 5 | 知识库拆域（除 plot_graph） | 🟡 通道抽象+注册表完成，`plot_graph` 按计划排除 |
+| 5 | 知识库拆域（除 plot_graph） | ✅ 通道抽象+注册表+热切换已完成并接入编排器；`plot_graph` 按计划只包装不搬内部 |
 | 6 | 合并 `relation_vocab` | ✅ 已收口（**改为"机器强制等价"**，见 §3.1） |
 | — | `plot_graph.py` 内部重构 | ⛔ 明确不在本轮 |
 
@@ -204,7 +204,7 @@ $env:PYTHONPATH="src"; $env:PYTHONIOENCODING="utf-8"
 ## 5. 复现
 
 ```powershell
-# 全量测试（约 390 秒）
+# 全量测试（约 200 秒）
 $env:PYTHONPATH="src"; $env:PYTHONIOENCODING="utf-8"
 .venv\Scripts\python.exe -X utf8 -m pytest -q
 
@@ -225,5 +225,5 @@ $env:PYTHONPATH="src"; $env:PYTHONIOENCODING="utf-8"
 
 | 文件 | 位置 | 说明 |
 |---|---|---|
-| `_coupling_audit.py` / `_coupling_audit2.py` | **仓库根目录** | 生成「涉及面总图」全部数字的两个 AST 脚本。改完代码可重跑核对。 |
-| `_coupling_audit.md` / `_coupling_audit2.md` / `*.json` | **仓库根目录** | 上面两个脚本的输出快照（原始数据，总图是它们的人读版）。 |
+| `scripts/audit_coupling.py` / `audit_coupling_pass2.py` | `scripts/` | 生成「涉及面总图」全部数字的两个 AST 脚本。改完代码可重跑核对。 |
+| `耦合审计原始数据.md` / `耦合审计原始数据2.md` | **本目录** | 上面两个脚本的输出快照（原始数据，总图是它们的人读版）。 |
