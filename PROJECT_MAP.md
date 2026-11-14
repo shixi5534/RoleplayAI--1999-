@@ -99,7 +99,8 @@
 | `llm.py` / `embedder.py` | LLM 与嵌入适配 |
 | `pipeline.py` | 流水线编排 |
 
-> 注意：`src/compendium_rag/relation_vocab.py` 与 `src/roleplay/core/knowledge/relation_vocab.py` 是**两份独立副本**，改词表要两边一起改。
+> 注意：`src/compendium_rag/relation_vocab.py` 与 `src/roleplay/core/knowledge/relation_vocab.py` 是**两份逐字节相同的副本**（D1 裁决：compendium 有「不 import roleplay.*」的独立性契约，故受控词表以 vendor 副本落地，来源与 sha256 记在 `relation_vocab.vendor.json`）。
+> 改词表仍需两边同步，但**漏改会立刻被测试抓住**：`tests/test_relation_vocab_parity.py` 从结构/行为/指纹/vendor 清单四个层面断言等价。四步流程见该测试的 docstring。
 
 ---
 
@@ -188,15 +189,15 @@
 
 ---
 
-## 6. 测试地图（`tests/`，41 个 test_*.py + `tests/compendium_rag/` 13 个）
+## 6. 测试地图（`tests/`，56 个 test_*.py + `tests/compendium_rag/` 12 个）
 
 | 分组 | 文件 |
 |---|---|
 | 剧情 RAG | `test_plotrag_*.py`（m0_hardening / m0_verification / p0 / semantic / trace / eval_metrics / eval_m12 / huiji_canon / negative_guard / optimization / real_dialogue / retrieval_live）、`test_plot_graph.py`、`test_plot_timeline.py`、`test_rag_graphrag_audit.py` |
 | 正典 RAG | `tests/compendium_rag/`：`test_pipeline.py` `test_retriever.py` `test_chunker.py` `test_corpus.py` `test_extract.py` `test_graph_store.py` `test_compose.py` `test_relation_norm.py` `test_llm_parse.py` `test_online.py` `test_independence.py` `test_p4_harness.py` |
-| 主应用 | `test_orchestrator.py` `test_api.py` `test_knowledge.py` `test_rag*.py` `test_config.py` |
+| 主应用 | `test_orchestrator.py` `test_api.py` `test_api_voice.py` `test_knowledge.py` `test_kb_channels.py` `test_document_ingest.py` `test_relation_vocab_parity.py` `test_rag*.py` `test_config.py` `test_settings_namespaces.py` |
 | 提示词 | `test_prompt_p0/p1/p2.py` |
-| 语音/QQ/桌面 | `test_voice.py` `test_qq_onebot.py` `test_qq_voice.py` |
+| 语音/QQ/桌面 | `test_voice.py` `test_voice_router.py` `test_voice_queue.py` `test_voice_pipeline.py` `test_voice_center.py` `test_qq_onebot.py` `test_qq_voice.py` |
 | 其他 | `test_character_*` `test_emotion.py` `test_mapping.py` `test_profile.py` `test_session_memory.py` `test_repetition_guard.py` `test_security.py` `test_llm_*` `test_qa_verification.py` |
 
 ---
@@ -219,7 +220,7 @@
 ## 8. 陷阱与注意事项
 
 1. **两套 RAG 别混淆**：`roleplay/core/knowledge/` ≠ `compendium_rag/`。改一个不会影响另一个，测试也不互通。
-2. **两份 `relation_vocab.py`**（见 §2.2 末），改词表要同步。
+2. **两份 `relation_vocab.py`**（见 §2.2 末）：现在是**逐字节相同的 vendor 副本**，改词表两边同步——`tests/test_relation_vocab_parity.py` 会在漏改时失败（不再靠人记）。
 3. **`docs/` 内外有重复计划书**（根目录 vs `docs/**`），引用前确认版本。
 4. **`data/knowledge/_archive/`（337 MB）与 `.agent_tmp/`（1,479 MB）可安全清理**，能省约 1.8 GB。
 5. **`models/` 5.7 GB** 是本地 reranker，删了要重下，别当垃圾。
