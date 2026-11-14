@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#fcf7ee">
+<title>人设广场 · QQ Agent</title>
+<meta name="description" content="社区分享的人设与系统提示词。">
+<script>try{var t=localStorage.getItem('qqa-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="preload" href="../assets/fonts/space-grotesk-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/qa3.cfc85ccc6f7f.css">
+<link rel="stylesheet" href="../assets/qa3-pages.37b66f22d8ad.css">
+<script>
+// Inline at the end of <head>, after the stylesheets and before body parsing.
+// Choose one font stack before the first animation frame; late fonts only warm cache.
+(function () {
+  'use strict';
+  var root = document.documentElement;
+  if (!root || root.hasAttribute('data-site-font')) return;
+  root.setAttribute('data-site-font', 'fallback');
+
+  if (!document.fonts || typeof document.fonts.load !== 'function' ||
+      typeof window.requestAnimationFrame !== 'function') return;
+
+  var choosing = true;
+  try {
+    window.requestAnimationFrame(function () { choosing = false; });
+  } catch (error) { return; }
+
+  try {
+    var pending = document.fonts.load('700 16px "Space Grotesk"');
+    if (!pending || typeof pending.then !== 'function') return;
+    pending.then(function (faces) {
+      if (!choosing || !faces) return;
+      var loaded = Array.prototype.some.call(faces, function (face) {
+        return face && face.status === 'loaded';
+      });
+      if (loaded) root.setAttribute('data-site-font', 'web');
+    }, function () { /* Keep the selected fallback on font failure. */ });
+  } catch (error) { /* Unsupported or failed font APIs keep the fallback. */ }
+})();
+
+</script>
+</head>
+<body data-page="personas">
+
+<div class="veil" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="wipe" aria-hidden="true"><span class="wipe-bar"></span></div>
+<div class="wipe-label" aria-hidden="true"><b>QQ AGENT</b><i>DOSSIER</i></div>
+<div class="cursor" id="cursor" aria-hidden="true"></div>
+<header class="nav" id="nav"></header>
+<main id="view"></main>
+<footer class="foot" id="foot"></footer>
+<div class="toast" id="toast"></div>
+
+<noscript><div style="padding:140px 24px;font-family:ui-monospace,monospace;font-size:13px;color:#d9ff57">这个页面由 JavaScript 渲染，请开启 JS 后再看。</div></noscript>
+
+<script src="../assets/qa3/perf.js"></script>
+<script src="../assets/vendor/gsap.min.js"></script>
+<script src="../assets/vendor/ScrollTrigger.min.js"></script>
+<script src="../assets/vendor/SplitText.min.js"></script>
+<script src="../assets/vendor/Flip.min.js"></script>
+<script src="../assets/vendor/MotionPathPlugin.min.js"></script>
+<script src="../assets/vendor/ScrollToPlugin.min.js"></script>
+<script src="../assets/qa3/bg.7fe47a341c36.js"></script>
+<script src="../assets/qa3/core.d61cf3565eab.js"></script>
+<script src="../assets/qa3/pages.4878c399970e.js"></script>
+<script src="../assets/vendor/anime.min.js"></script>
+<script src="../assets/qa3/anime-fx.js"></script>
+<script src="../assets/qa3/life.883e7bcfbdf5.js"></script>
+</body>
+</html>

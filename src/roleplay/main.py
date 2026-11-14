@@ -19,8 +19,10 @@ from .api.knowledge import router as knowledge_router
 from .api.llm_config import router as llm_config_router
 from .api.sessions import router as sessions_router
 from .api.voice import router as voice_router
+from .api.voice_center import router as voice_center_router
 from .api.deps import build_orchestrator
 from .core.knowledge import build_services
+from .core.voice import build_voice_service
 from .channels.qq_onebot import start_qq_channel
 from .config import get_settings
 from .errors.handlers import register_exception_handlers
@@ -86,6 +88,26 @@ async def lifespan(app: FastAPI):
     app.state.services = services
     app.state.orchestrator = build_orchestrator(settings, services=services)
     logger.info("RoleplayAI 启动，provider=%s", settings.llm_provider)
+    # 声音中心：autostart 时预建服务实例并托管拉起 Audio8 推理。
+    if settings.voice_audio8_autostart:
+        # 默认关闭：它要占几个 GB 显存，且模型加载要几十秒，
+        # 不该在用户没打算用语音时无脑拉起来。
+        # 配了 autostart 却没配命令时只告警不阻塞主程序启动 ——
+        # 语音是附加能力，不能因为它起不来就让整个应用打不开。
+        try:
+            voice_service = build_voice_service(settings)
+            app.state.voice_service = voice_service
+            app.state.voice_service_settings = settings
+            started = voice_service.audio8_process.start()
+            if started.get("ok"):
+                logger.info("Audio8 推理服务已托管启动：%s", started.get("detail"))
+            else:
+                logger.warning(
+                    "Audio8 自动启动未生效：%s（语音仍可用 Edge / 原声）",
+                    started.get("detail"),
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Audio8 自动启动异常，已跳过：%s", exc)
     # QQ 渠道（NapCatQQ / OneBot v11）：默认关闭，开启后独立任务运行，复用 Orchestrator
     if settings.qq_enabled:
         app.state.qq_task = asyncio.create_task(
@@ -164,6 +186,7 @@ def create_app() -> FastAPI:
     app.include_router(llm_config_router)
     app.include_router(sessions_router)
     app.include_router(voice_router)
+    app.include_router(voice_center_router)
     app.include_router(desktop_pet_router)
 
     @app.get("/health", tags=["meta"])

@@ -715,6 +715,10 @@
 
     let aiBubble = null;
     let typer = null;
+    // murmur 指令块的显示过滤：模型若输出 ```murmur 块，用户不该看到裸 JSON。
+    // 只影响显示；真正的解析在 onComplete 用完整原文（见下方 RoleplayMurmur.handleReply）。
+    const murmurFilter = window.RoleplayMurmur ? window.RoleplayMurmur.createDisplayFilter() : null;
+    if (window.RoleplayMurmur) window.RoleplayMurmur.beginReply();
 
     await streamChat(text, {
       onFirstChunk() {
@@ -735,13 +739,16 @@
       },
       onChunk(clean) {
         if (!typer) return;
+        // 先过 murmur 过滤器：指令块要从显示文本里扣掉，否则会露出裸 JSON。
+        const visible = murmurFilter ? murmurFilter.push(clean) : clean;
+        if (!visible) return;
         // 换行 = 换一条：角色按「一条一行」输出多条短回复，这里逐条开新气泡，
         // 还原真人连发几条消息的观感（而非挤在一个气泡里的一段长文）。
         //
         // 上限保护：代码块/列表类回答可能有几十个换行，逐个拆气泡会刷屏
         // （实测一段 Python 快排是 20 行）。超过上限后保留换行但不拆气泡，
         // 由 .bubble 的 white-space:pre-wrap 原样呈现。
-        const parts = String(clean).split("\n");
+        const parts = String(visible).split("\n");
         for (let i = 0; i < parts.length; i++) {
           if (i > 0) {
             // 当前条为空说明是连续换行/行首换行，跳过，避免产生空气泡
@@ -791,6 +798,11 @@
         appendBubble("assistant", "⚠️ " + detail);
       },
       onComplete(fullReply, sawChunk) {
+        // 过滤器可能还压着一段安全文字（流在普通文字中间结束），先吐出来。
+        if (murmurFilter && typer) {
+          const tail = murmurFilter.flush();
+          if (tail) typer.push(tail);
+        }
         // 流结束必须收束打字机：否则积压的 tick 会跨轮次继续抢滚动
         if (activeTyper && typeof activeTyper.stop === "function") activeTyper.stop();
         activeTyper = null;
@@ -800,11 +812,22 @@
         if (aiBubble && aiBubble.span) {
           aiBubble.span.textContent = aiBubble.span.textContent.replace(/\s+$/, "");
         }
-        // 流式已结束；若开启自动朗读，调用语音模块播放完整 AI 回复
+        // murmur 指令：用完整原文解析并播放。
+        // 必须在这里（而不是逐 chunk）做：半截 JSON 永远不合法，
+        // 只有聚合完整才能判定；这也是计划 15.4 节要求的宿主聚合点。
+        // 解析/播放失败一律静默降级，不影响对话。
+        if (window.RoleplayMurmur && fullReply && !state._aborted) {
+          try { window.RoleplayMurmur.handleReply(fullReply); } catch (_) { /* 装饰性动画，失败就算了 */ }
+        }
+        // 流式已结束；若开启自动朗读，调用语音模块播放完整 AI 回复。
+        // 带上 character_id：后端据此套用「角色声音绑定」（档案 + 覆盖参数），
+        // 不带就等于跳过绑定、只用全局默认，面板里配好的音色会看起来没生效。
         if (fullReply && !state._aborted && window.RoleplayVoice) {
           const vs = window.RoleplayVoice.getSettings();
           if (vs.auto_tts && vs.voice_enabled) {
-            window.RoleplayVoice.speak(fullReply, {});
+            window.RoleplayVoice.speak(fullReply, {
+              character_id: charState.active_id || "",
+            });
           }
         }
         // typing 残留清理：若后端仅返回 emotion+done（空回复）或直接 EOF，
@@ -907,7 +930,9 @@
     if (!voiceJustTook && ttsText && window.RoleplayVoice) {
       const vs = window.RoleplayVoice.getSettings();
       if (vs.voice_enabled) {
-        window.RoleplayVoice.speak(ttsText, {});
+        window.RoleplayVoice.speak(ttsText, {
+          character_id: charState.active_id || "",
+        });
       }
     }
   });

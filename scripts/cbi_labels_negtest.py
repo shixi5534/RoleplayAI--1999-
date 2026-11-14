@@ -4,6 +4,10 @@
 所以仓库里绝不会因此出现 `spotcheck_labels*.json` —— 人工那一臂只能由人出，
 在这里造出来的任何标注都只是为了验证解析器，不是测量数据。
 
+收尾核的是**仓库里的标注文件集合跑完前后一字不变**（新增/消失都算失败），
+而不是"仓库里标注文件数为 0"：后者是机器时代的写法，真人标完一落库就恒红，
+可它想守的"本测试自己不许往仓库写"在真标注存在时照样成立。
+
 用法：`PYTHONIOENCODING=gbk .venv/Scripts/python.exe scripts/cbi_labels_negtest.py`
 （强制 gbk 是故意的：顺带验证 Windows 控制台编码不会让真流程在**文件已落盘之后**抛异常。）
 """
@@ -36,6 +40,9 @@ SHEET.write_text(json.dumps({"rows": ROWS}, ensure_ascii=False), encoding="utf-8
 m.SHEET_JSON, m.LABELS = SHEET, LAB
 
 fails: list[str] = []
+REPO_LABELS_DIR = ROOT / "data/compendium_rag/reports/cbi"
+# 收尾核的是"本测试没往仓库写"，所以要在任何打桩之前先拍快照。
+repo_labels_before = sorted(p.name for p in REPO_LABELS_DIR.glob("spotcheck_labels*"))
 
 
 def check(name, got, want):
@@ -142,7 +149,11 @@ check("旧标注未被动", json.loads(LAB.read_text(encoding="utf-8")),
       [{"sample_id": "C2-001-direct", "human_verdict": "clean"}])
 
 print("\nRESULT:", "全部通过" if not fails else "FAIL -> " + ", ".join(fails))
-print(f"（临时目录 {TMP}；仓库里 spotcheck_labels* 文件数应为 0）")
-repo_labels = len(list((ROOT / "data/compendium_rag/reports/cbi").glob("spotcheck_labels*")))
-print("仓库核查:", repo_labels)
-sys.exit(1 if fails or repo_labels else 0)
+print(f"（临时目录 {TMP}）")
+# 反空转 + 不污染：仓库里的标注文件集合必须与开跑前**一字不变**。
+# 只看"当前有没有"是不够的 —— 本测试若把文件写进仓库再删掉，前置为 0 的写法会漏过去。
+repo_labels_after = sorted(p.name for p in REPO_LABELS_DIR.glob("spotcheck_labels*"))
+repo_labels_ok = repo_labels_after == repo_labels_before
+print(f"仓库核查：标注文件 {repo_labels_before} -> {repo_labels_after} "
+      f"（{'一字不变' if repo_labels_ok else '被改动！'}；本条不要求为空）")
+sys.exit(1 if fails or not repo_labels_ok else 0)

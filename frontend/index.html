@@ -51,6 +51,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
       知识库
     </button>
+    <button id="btn-voice-center" class="topbar-btn" type="button" title="声音中心(角色音色 / 参数 / 克隆 / 原声库 / 诊断)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 16 0"/><path d="M7 15a5 5 0 0 1 10 0"/><circle cx="12" cy="18.5" r="1.5"/><path d="M12 4v3"/></svg>
+      声音中心
+    </button>
     <button id="btn-desktop-pet" class="topbar-btn" type="button" title="打开桌面宠物(悬浮窗形态,需已安装桌面端)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
       桌面宠物 <span class="pet-dot" id="pet-status-dot" title="桌面宠物运行状态"></span>
@@ -285,6 +289,18 @@
     </div>
   </div>
 
+  <!-- 声音中心弹层(voice-center.js 驱动:角色绑定 / 合成参数 / 音色克隆 / 游戏原声 / 运行诊断) -->
+  <div class="modal-backdrop vc-backdrop" id="vc-backdrop" hidden>
+    <div class="modal-panel vc-panel" role="dialog" aria-modal="true" aria-label="声音中心">
+      <button class="close-x" id="vc-close" type="button" title="关闭 (Esc)">×</button>
+      <h2>声音中心</h2>
+      <p class="sub">统一管理「谁来发声」：角色绑定、合成参数、克隆素材、游戏原声与引擎诊断。改动即时生效，不需要改 .env 或重启。</p>
+      <div class="vc-tabs" id="vc-tabs" role="tablist"></div>
+      <div class="vc-banner" id="vc-banner" hidden></div>
+      <div class="vc-body" id="vc-body"></div>
+    </div>
+  </div>
+
   <!-- Toast 反馈容器 -->
   <div id="toasts" aria-live="polite"></div>
 
@@ -307,12 +323,27 @@
   <script src="./shared/pet-core.js?v=1"></script>
   <script src="./js/pet-voice.js?v=6"></script>
   <script src="./js/pet-subtitle.js?v=5"></script>
-  <script src="./js/chat.js?v=11"></script>
+  <!-- 群飞粒子(murmuration)：必须是两个 UMD 构建 + 桥接，且全部在 chat.js 之前。
+       顺序不能换：directive 负责把不可信指令解析成安全 Timeline，
+       murmuration 负责渲染，桥接只做宿主策略。chat.js 里对
+       window.RoleplayMurmur 做了存在性判断，所以这三个任一加载失败
+       都只是「不播放动画」，不会打断聊天。 -->
+  <script src="./vendor/murmuration/murmuration.umd.min.js?v=1"></script>
+  <script src="./vendor/murmuration/directive.umd.min.js?v=1"></script>
+  <script src="./js/murmur-bridge.js?v=1"></script>
+  <script src="./js/chat.js?v=12"></script>
+  <!-- 声音中心弹层(顶栏「声音中心」按钮;独立外置文件以符合 CSP script-src 'self') -->
+  <script src="./js/voice-center.js?v=1"></script>
   <!-- 知识库管理弹层(独立外置文件以符合 CSP script-src 'self') -->
   <script src="./js/knowledge.js?v=1"></script>
   <!-- 桌面宠物桥接(顶栏按钮:探测/唤起) -->
   <script src="./js/desktop-pet.js?v=4"></script>
   <!-- 布局交互(分栏拖拽 / HUD 折叠 / 窄屏抽屉):独立外置文件以符合 CSP script-src 'self' -->
   <script src="./js/layout.js?v=1"></script>
+  <!-- 粒子扩散最小验证(Gate 1)：Ctrl+Shift+D 触发。纯装饰,失败静默,
+       prefers-reduced-motion 时不播。不依赖 canvas-fx.js。
+       验证通过后再考虑接取色/聚合,否则应整体移除。详见
+       deliverables/PARTICLE_MORPH_PLAN_2026-10-24.md -->
+  <script src="./js/morph-test.js?v=1"></script>
 </body>
 </html>

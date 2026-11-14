@@ -49,14 +49,36 @@ def _compression_band(turn_count: int) -> int:
     return 2
 
 
+_SUMMARY_MAX_CHARS = 120
+
+# 分句/空白边界：首句超预算或通篇没有句读时，退到这些位置上收边，
+# 避免把一句话截断在半个分句中间（"平静、自控。黑色幽默" → 不能切出 "黑色"）。
+_SOFT_BREAKS = ("，", "、", "：", "；", ",", ":", ";", " ", "\n", "\t")
+
+
 def _one_line_summary(text: str) -> str:
-    """人设「一句话概括」：取第一句（。！？；结尾），无句读时截前 60 字。"""
+    """人设「一句话概括」：优先第一句，超长/无句读时退到最近的分句边界。
+
+    旧实现有两个缺陷（计划 §4.3）：
+    1) 首句超过 120 字时**整句丢弃**、硬截前 60 字 —— 常常截在半个分句中间；
+    2) 没有句读的文本同样硬截 60 字，语感上像被切了一刀。
+
+    现在：先在 120 字预算内找第一句（。！？；结尾）；找不到就在预算内回退到最近的
+    「，、：；」/空白边界收边；实在没有边界才硬截。返回值**始终非空**
+    （空串会让 band2 的人设块整块消失）。
+    """
     text = text.strip()
+    if not text:
+        return ""
     for sep in ("。", "！", "？", "；"):
         i = text.find(sep)
-        if i != -1 and i + 1 <= 120:
+        if i != -1 and i + 1 <= _SUMMARY_MAX_CHARS:
             return text[: i + 1]
-    return text[:60]
+    window = text[:_SUMMARY_MAX_CHARS]
+    cut = max(window.rfind(b) for b in _SOFT_BREAKS)
+    if cut > 0:
+        return window[: cut + 1]
+    return window
 
 
 def _compress_card(card: CharacterCard, band: int) -> CharacterCard:

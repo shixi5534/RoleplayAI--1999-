@@ -26,6 +26,8 @@ from ..core.llm.factory import build_llm
 from ..core.orchestrator import ChatOrchestrator
 from ..core.rag.factory import build_vector_store
 from ..core.session_memory import SessionMemory
+from ..core.voice import build_voice_service
+from ..core.voice.service import VoiceService
 
 
 def build_orchestrator(
@@ -101,6 +103,13 @@ def build_orchestrator(
         graph_enabled=s.graph_enabled,
         graph_max_chunks=s.graph_max_chunks,
         graph_context_max_chars=s.graph_context_max_chars,
+        # 图 RAG（compendium_rag 剧本原文；第四路检索；默认关闭）
+        compendium=services.compendium,
+        compendium_enabled=s.compendium_enabled,
+        compendium_max_chunks=s.compendium_max_chunks,
+        compendium_context_max_chars=s.compendium_context_max_chars,
+        # 群飞粒子指令（默认关闭；开启后提示词多一段输出契约）
+        murmur_enabled=s.murmur_enabled,
         model_id=s.live2d_default_model_id or None,
         character_repo=character_repo,
         session_memory=session_memory,
@@ -145,6 +154,33 @@ def get_web_search_dep(request: Request):
 
 def get_long_term_memory_dep(request: Request) -> LongTermMemory:
     return get_services_dep(request).long_term_memory
+
+
+def get_voice_service_dep(
+    request: Request, settings: Settings = Depends(get_settings)
+) -> VoiceService:
+    """声音中心服务单例。
+
+    必须缓存到 app.state：Audio8 的 asyncio 信号量（串行闸）与磁盘缓存索引都在
+    实例上，每请求重建会让"单卡串行"失效（并发直接打爆 6GB 显存），
+    也会让缓存索引反复重扫目录。
+
+    settings 走 Depends 注入（而不是直接调 get_settings()）：测试里通过
+    `app.dependency_overrides[get_settings]` 改配置时必须能生效，否则本服务会用
+    真实 .env 建实例，测试与线上行为不一致。
+
+    缓存同时记住"是按哪份 settings 建的"：同一进程内换配置（测试覆盖、或多套
+    配置实例）时必须重建，否则会拿着旧开关的引擎判定去合成，
+    表现为"配置改了但行为没变"。生产环境 get_settings() 是 lru_cache 单例，
+    同一 ff 对象，永远不会触发重建。
+    """
+    cached = getattr(request.app.state, "voice_service", None)
+    cached_for = getattr(request.app.state, "voice_service_settings", None)
+    if cached is None or cached_for is not settings:
+        cached = build_voice_service(settings)
+        request.app.state.voice_service = cached
+        request.app.state.voice_service_settings = settings
+    return cached
 
 
 def get_settings_dep(request: Request) -> Settings:

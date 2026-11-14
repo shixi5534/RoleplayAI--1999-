@@ -231,6 +231,16 @@ class CharacterStore:
             "tts_speed": payload.get("tts_speed", base.tts_speed if base else 1.0),
             "tts_pitch": payload.get("tts_pitch", base.tts_pitch if base else 1.0),
             "tts_volume": payload.get("tts_volume", base.tts_volume if base else 1.0),
+            # 声音中心：档案引用与原声偏好（未显式传值时沿用 base，避免更新时被清空）
+            "voice_profile_id": payload.get(
+                "voice_profile_id", base.voice_profile_id if base else ""
+            ),
+            "voice_prefer_clip": payload.get(
+                "voice_prefer_clip", base.voice_prefer_clip if base else None
+            ),
+            "voice_clip_lang": payload.get(
+                "voice_clip_lang", base.voice_clip_lang if base else ""
+            ),
         }
         return CharacterCard(**fields)
 

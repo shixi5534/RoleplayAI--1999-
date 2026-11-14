@@ -12,6 +12,11 @@
   api_key 落盘的原因：不落盘就会「重启后全局实例 401」——Web 之外的入口
   （QQ 渠道走全局实例）拿不到浏览器 localStorage 里的 key。落盘范围仅限本机 .env，
   且本项目 .env 未被 git 跟踪（.gitignore 已排除）。请求体里的 key 永不回显、永不进日志。
+- 安全补丁（2026-10-15，对抗性审计 N1）：落盘的配置值不得含 `\r`/`\n`——
+  .env 是逐行 `KEY=VALUE` 格式，值内嵌换行会注入额外环境变量行（如把
+  ROLEPLAY_LLM_BASE_URL 指向攻击者端点，令后续请求连真实 api_key 一并外泄），
+  且 `get_settings.cache_clear()` 会让注入即时生效、重启后持久化。
+  端点层 400 快速失败 + `_persist_llm_env` 写入点兜底拒绝，双保险。
 - Ollama 本地模型列表：调本地 Ollama /api/tags 获取（读操作，无需 key）。
 """
 import logging
@@ -357,6 +362,14 @@ def _persist_llm_env(
     if api_key:
         updates["ROLEPLAY_LLM_API_KEY"] = api_key
 
+    # 安全补丁（2026-10-15，审计 N1）：.env 是逐行 `KEY=VALUE` 格式，值内嵌
+    # `\r`/`\n` 会注入额外环境变量行（例如追加一行
+    # `ROLEPLAY_LLM_BASE_URL=http://attacker/v1`，令后续请求连真实 api_key
+    # 一并打向攻击者端点）。这是写入点兜底：无论调用方是谁，含换行的值一律拒绝。
+    for key, val in updates.items():
+        if "\n" in val or "\r" in val:
+            return False, f"{key} 的值包含换行符，已拒绝写入 .env"
+
     out: list[str] = []
     seen: set[str] = set()
     for line in lines:
@@ -402,6 +415,15 @@ async def llm_switch(
     model = req.model.strip()
     base_url = req.base_url.strip()
     api_key = req.api_key.strip()
+
+    # 安全补丁（2026-10-15，审计 N1）：配置值不得含换行符——否则会经
+    # _persist_llm_env 向 .env 注入额外环境变量行（配置投毒 → 凭据外泄）。
+    # 端点层快速失败（400）；_persist_llm_env 内另有写入点兜底拒绝。
+    for field, value in (("model", model), ("base_url", base_url), ("api_key", api_key)):
+        if "\n" in value or "\r" in value:
+            raise HTTPException(
+                status_code=400, detail=f"{field} 包含非法换行符，已拒绝切换"
+            )
 
     # SSRF/安全复用 llm_test 的 base_url 校验逻辑（抽离后共用）
     # 云端 provider 必须带 api_key 才能放行（白名单主机 + https + key 三重校验）

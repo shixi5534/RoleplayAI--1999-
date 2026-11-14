@@ -1,11 +1,7 @@
 {
  "overall": {
-  "objective_achieved": false,
-  "blocking": [
-   "gate:v1 × judge_full（终评列）:人工抽检 kappa>=0.80",
-   "gate:v2 × 尺子 v1:人工抽检 kappa>=0.80",
-   "gate:v2 × 尺子 v2:人工抽检 kappa>=0.80"
-  ],
+  "objective_achieved": true,
+  "blocking": [],
   "failing": [],
   "unverified": [
    "D:零云端"
@@ -17,7 +13,7 @@
   ],
   "n_items": 38,
   "n_acceptance": 33,
-  "n_pass": 31
+  "n_pass": 33
  },
  "problems": [],
  "items": [
@@ -39,14 +35,14 @@
    "id": "D:P9_CBI报告.md",
    "requirement": "交付物 P9_CBI报告.md 存在且非空",
    "status": "pass",
-   "evidence": "docs/compendium-rag/P9_CBI报告.md size=138429 sha16=b9c181ebec99e87d",
+   "evidence": "docs/compendium-rag/P9_CBI报告.md size=144698 sha16=45b485e41464a2a8",
    "scope": "acceptance"
   },
   {
    "id": "D:entity_disambiguation_rules.md",
    "requirement": "交付物 entity_disambiguation_rules.md 存在且非空",
    "status": "pass",
-   "evidence": "docs/compendium-rag/entity_disambiguation_rules.md size=22310 sha16=8d83a53cca41e815",
+   "evidence": "docs/compendium-rag/entity_disambiguation_rules.md size=22996 sha16=06a23384d7e7d00c",
    "scope": "acceptance"
   },
   {
@@ -65,9 +61,9 @@
   },
   {
    "id": "G:v1 × judge_full（终评列）",
-   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算",
+   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算 + 总式按 counts 现算与读数一致",
    "status": "pass",
-   "evidence": "CBI=0.9844 现算档位=有条件发布 + 必须出 P10 修复计划 读数档位=有条件发布 + 必须出 P10 修复计划 双向差=[] legacy 差=[] N=0/3/21÷500 人工抽检=未测（cbi_spotcheck_kappa_v1_judge_full.json 不在册，无人工标注就没有这一臂的 κ）(cbi_spotcheck_kappa_v1_judge_full.json)",
+   "evidence": "CBI=0.9844 现算总式=0.9844(一致) 现算档位=发布 读数档位=发布 双向差=[] legacy 差=[] N=0/3/21÷500 人工抽检=已测(cbi_spotcheck_kappa_v1_judge_full.json)",
    "scope": "acceptance"
   },
   {
@@ -108,9 +104,9 @@
   {
    "id": "gate:v1 × judge_full（终评列）:人工抽检 kappa>=0.80",
    "requirement": "闸门「人工抽检 kappa>=0.80」",
-   "status": "pending",
+   "status": "pass",
    "scope": "acceptance",
-   "evidence": "仪器=v1 判分臂=judge_full.jsonl；κ 凭证=cbi_spotcheck_kappa_v1_judge_full.json｜未测（cbi_spotcheck_kappa_v1_judge_full.json 不在册，无人工标注就没有这一臂的 κ）；要清的表=reports/cbi/spotcheck_sheet.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v1 CBI_JUDGE=judge_full.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
+   "evidence": "仪器=v1 判分臂=judge_full.jsonl；κ 凭证=cbi_spotcheck_kappa_v1_judge_full.json｜已测；要清的表=reports/cbi/spotcheck_sheet.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v1 CBI_JUDGE=judge_full.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
   },
   {
    "id": "gate:v1 × judge_full（终评列）:legacy",
@@ -121,9 +117,9 @@
   },
   {
    "id": "G:v2 × 尺子 v1",
-   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算",
+   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算 + 总式按 counts 现算与读数一致",
    "status": "pass",
-   "evidence": "CBI=0.982 现算档位=有条件发布 + 必须出 P10 修复计划 读数档位=有条件发布 + 必须出 P10 修复计划 双向差=[] legacy 差=[] N=0/0/30÷500 人工抽检=未测（cbi_spotcheck_kappa_v2_judge_v2_r1.json 不在册，无人工标注就没有这一臂的 κ）(cbi_spotcheck_kappa_v2_judge_v2_r1.json)",
+   "evidence": "CBI=0.982 现算总式=0.982(一致) 现算档位=发布 读数档位=发布 双向差=[] legacy 差=[] N=0/0/30÷500 人工抽检=已测(cbi_spotcheck_kappa_v2_judge_v2_r1.json)",
    "scope": "acceptance"
   },
   {
@@ -164,9 +160,9 @@
   {
    "id": "gate:v2 × 尺子 v1:人工抽检 kappa>=0.80",
    "requirement": "闸门「人工抽检 kappa>=0.80」",
-   "status": "pending",
+   "status": "pass",
    "scope": "acceptance",
-   "evidence": "仪器=v2 判分臂=judge_v2_r1.jsonl；κ 凭证=cbi_spotcheck_kappa_v2_judge_v2_r1.json｜未测（cbi_spotcheck_kappa_v2_judge_v2_r1.json 不在册，无人工标注就没有这一臂的 κ）；要清的表=reports/cbi/spotcheck_sheet_v2.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v2 CBI_JUDGE=judge_v2_r1.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
+   "evidence": "仪器=v2 判分臂=judge_v2_r1.jsonl；κ 凭证=cbi_spotcheck_kappa_v2_judge_v2_r1.json｜已测；要清的表=reports/cbi/spotcheck_sheet_v2.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v2 CBI_JUDGE=judge_v2_r1.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
   },
   {
    "id": "gate:v2 × 尺子 v1:legacy",
@@ -177,9 +173,9 @@
   },
   {
    "id": "G:v2 × 尺子 v2",
-   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算",
+   "requirement": "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算 + 总式按 counts 现算与读数一致",
    "status": "pass",
-   "evidence": "CBI=0.982 现算档位=有条件发布 + 必须出 P10 修复计划 读数档位=有条件发布 + 必须出 P10 修复计划 双向差=[] legacy 差=[] N=0/0/30÷500 人工抽检=未测（cbi_spotcheck_kappa_v2_judge_v2_r2.json 不在册，无人工标注就没有这一臂的 κ）(cbi_spotcheck_kappa_v2_judge_v2_r2.json)",
+   "evidence": "CBI=0.982 现算总式=0.982(一致) 现算档位=发布 读数档位=发布 双向差=[] legacy 差=[] N=0/0/30÷500 人工抽检=已测(cbi_spotcheck_kappa_v2_judge_v2_r2.json)",
    "scope": "acceptance"
   },
   {
@@ -220,9 +216,9 @@
   {
    "id": "gate:v2 × 尺子 v2:人工抽检 kappa>=0.80",
    "requirement": "闸门「人工抽检 kappa>=0.80」",
-   "status": "pending",
+   "status": "pass",
    "scope": "acceptance",
-   "evidence": "仪器=v2 判分臂=judge_v2_r2.jsonl；κ 凭证=cbi_spotcheck_kappa_v2_judge_v2_r2.json｜未测（cbi_spotcheck_kappa_v2_judge_v2_r2.json 不在册，无人工标注就没有这一臂的 κ）；要清的表=reports/cbi/spotcheck_sheet_v2.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v2 CBI_JUDGE=judge_v2_r2.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
+   "evidence": "仪器=v2 判分臂=judge_v2_r2.jsonl；κ 凭证=cbi_spotcheck_kappa_v2_judge_v2_r2.json｜已测；要清的表=reports/cbi/spotcheck_sheet_v2.md（卡片视图同一批行号）；标完出数：CBI_INSTRUMENT=v2 CBI_JUDGE=judge_v2_r2.jsonl CBI_STAGE=kappa scripts/cbi_spotcheck.py"
   },
   {
    "id": "gate:v2 × 尺子 v2:legacy",
@@ -234,8 +230,8 @@
   {
    "id": "V:档位口径",
    "requirement": "分档口径：量具用「总式 ∧ 六格子标准」，比目标原文的纯总式分档更严",
-   "status": "pass",
-   "evidence": "终评列 CBI=0.9844 ⇒ 按目标原文=发布；读数实际判档=有条件发布 + 必须出 P10 修复计划（差异来自1 格子标准未过）",
+   "status": "na",
+   "evidence": "终评列 CBI=0.9844 ⇒ 按目标原文=发布；读数实际判档=发布（差异来自0 格子标准未过）",
    "scope": "acceptance"
   },
   {

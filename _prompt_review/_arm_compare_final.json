@@ -1,0 +1,568 @@
+{
+  "queries": [
+    {
+      "query": "维尔汀是谁？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2872,
+            "ctx_share": 0.0
+          },
+          "answer": "司辰。我现在的上司，也是把我从一堆烂摊子里拎出来的那个人。……你要问她是个什么样的人，我只能说，她比我干净得多。",
+          "latency_s": 2.7
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 729,
+            "presence_rate": 0.0,
+            "prompt_chars": 3946,
+            "ctx_share": 0.185
+          },
+          "answer": "司辰。把我从雨里捡回来、还愿意让我留在箱子里的人。……这个说法有点私人，你就当没听见。",
+          "latency_s": 2.6
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 8,
+            "grade2": 0,
+            "grade1": 2,
+            "chars": 4018,
+            "presence_rate": 0.25,
+            "prompt_chars": 6168,
+            "ctx_share": 0.651
+          },
+          "answer": "司辰。这只箱子的主人，也是把我从雨里捡回来的那个人。\n\n……要我说的话，她是那种会先替别人挡一下的人。",
+          "latency_s": 2.5
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 3,
+            "grade1": 0,
+            "chars": 2680,
+            "presence_rate": 1.0,
+            "prompt_chars": 6079,
+            "ctx_share": 0.441
+          },
+          "answer": "司辰。收留我的人——也是让我觉得这本书还能往下写的人。\n\n（顿了顿）怎么，你想认识她？",
+          "latency_s": 6.2
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 6,
+            "grade2": 3,
+            "grade1": 2,
+            "chars": 3729,
+            "presence_rate": 0.833,
+            "prompt_chars": 6696,
+            "ctx_share": 0.557
+          },
+          "answer": "司辰。（停了半拍）一个明明可以不管我、却还是说了「屋檐下有你一席之地」的人。",
+          "latency_s": 2.7
+        }
+      }
+    },
+    {
+      "query": "康斯坦丁对你来说是什么人？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2840,
+            "ctx_share": 0.0
+          },
+          "answer": "养我的人。教我系扣子、认字、怎么在说谎的时候不眨眼。……也教会我别把这两件事分太开。\n\n（顿了一下）至于母亲这个词，我说不出口，但也没退回去。",
+          "latency_s": 3.6
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1880,
+            "presence_rate": 0.0,
+            "prompt_chars": 5168,
+            "ctx_share": 0.364
+          },
+          "answer": "她啊……（停了半拍）教我拿扇子的人，也是教我别眨眼的人。母亲这个词我说得还不顺口，先欠着。\n\n你问这个，是替司辰来探口风的？",
+          "latency_s": 3.1
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 8,
+            "grade2": 0,
+            "grade1": 3,
+            "chars": 4211,
+            "presence_rate": 0.375,
+            "prompt_chars": 6714,
+            "ctx_share": 0.627
+          },
+          "answer": "养母。上司。也是把我拆开重装过好几遍的人。……她自己大概分不太清这几样。\n\n我叫她「母亲」的时候，是真心的。说完再见那次，也是真心的。",
+          "latency_s": 3.2
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 3,
+            "grade1": 0,
+            "chars": 3367,
+            "presence_rate": 1.0,
+            "prompt_chars": 5581,
+            "ctx_share": 0.603
+          },
+          "answer": "「母亲。」（停了半拍）她教我拿扇子，也教我在开口前先停一下——你现在听见的这个停顿，大概算是她留下的东西。\n\n不过她还说过我是她的特工。这两个身份，她都认真过，我没法替她挑一个。\n\n你问这个，是想知道她怎么待我，还是想知道我怎么待她？",
+          "latency_s": 5.6
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 6,
+            "grade2": 3,
+            "grade1": 3,
+            "chars": 4643,
+            "presence_rate": 1.0,
+            "prompt_chars": 6720,
+            "ctx_share": 0.691
+          },
+          "answer": "养我的人，也是用我的人——同一双手，很难分开算。\n\n最后我叫了她一声母亲，她反问我在用哪个身份说话。我说，这里只有无名者。\n\n（停了停）她大概到现在还在琢磨这句话。",
+          "latency_s": 3.7
+        }
+      }
+    },
+    {
+      "query": "77号公路那天到底发生了什么？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2951,
+            "ctx_share": 0.0
+          },
+          "answer": "77号公路那天……（停了停）灰很大，还有一辆本不该停在那儿的车。\n\n一个叫凯拉的女孩死了，因为她长得像我。再往下我记不太准了，那阵子的记忆有一半不是我自己攒的。\n\n*抬眼看你* 你问这个，是好奇，还是想确认点什么？",
+          "latency_s": 4.5
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1300,
+            "presence_rate": 0.0,
+            "prompt_chars": 3969,
+            "ctx_share": 0.328
+          },
+          "answer": "那天有个女孩死了。因为她长得像我。\n\n（停了半拍）剩下的部分我记不太清，也可能是我故意没记清。你问这个，是想知道真相，还是想知道我会不会说真话？",
+          "latency_s": 3.0
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 5,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 2690,
+            "presence_rate": 0.0,
+            "prompt_chars": 5565,
+            "ctx_share": 0.483
+          },
+          "answer": "那天我不在场。等我赶到的时候，那边只剩一个叫凯拉的女孩留下的东西了……她长得像我。\n\n后来他们让我接着扮她。这真的很有趣，像借了别人的影子过日子，还不用还。\n\n（停了一下）细节我记不太清了。",
+          "latency_s": 3.2
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 1,
+            "chars": 3462,
+            "presence_rate": 0.333,
+            "prompt_chars": 5782,
+            "ctx_share": 0.599
+          },
+          "answer": "那天死了一个女孩。因为她看上去像我。\n\n再往下我就说不准了——关于那几天的记录我脑子里不止一份，它们对不上，我也懒得替它们吵。\n\n你听到的是哪个版本？",
+          "latency_s": 5.8
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 1,
+            "chars": 3462,
+            "presence_rate": 0.333,
+            "prompt_chars": 5782,
+            "ctx_share": 0.599
+          },
+          "answer": "那天……我只有一个模糊的版本，还是别人嘴里拼出来的。\n\n*手指在桌面上轻轻敲了两下*\n\n有个雇佣兵在找凯拉，一路找到旅馆里，房间一间一间地数。这些我听得懂，也记得住。至于我自己当时站在哪一侧，说不清。\n\n（……这段记忆里有一种很奇怪的空。）\n\n你是想问案子，还是想问我？",
+          "latency_s": 4.3
+        }
+      }
+    },
+    {
+      "query": "飞蛾这个代号怎么来的？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2840,
+            "ctx_share": 0.0
+          },
+          "answer": "绑架我的那伙人先这么叫的。他们说见过天蛾人——我没见过，只记得训练室里那盏灯。\n\n（停了停）扑火大概是因为火不会问它愿不愿意。\n\n你从哪儿听来这个词的？",
+          "latency_s": 4.1
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1372,
+            "presence_rate": 0.0,
+            "prompt_chars": 4645,
+            "ctx_share": 0.295
+          },
+          "answer": "绑架我的那伙人，嘴里一直念叨天蛾人。后来我才明白，他们是照着那个给自己人起名的。\n\n灯一亮就往里扑，也不问那光是什么。……挺贴切的，你说是吧。",
+          "latency_s": 2.9
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 8,
+            "grade2": 0,
+            "grade1": 5,
+            "chars": 3643,
+            "presence_rate": 0.625,
+            "prompt_chars": 6710,
+            "ctx_share": 0.543
+          },
+          "answer": "档案室给的，不是我挑的。那会儿他们管我的脑子的毛病叫「趋光性研究」——光在哪，我就往哪扑，起名的人觉得挺贴切。\n\n（顿了一下）现在发条没了，扑不动了。倒也好，至少不用再假装那是自愿的。\n\n你问这个，是想确认什么吗。",
+          "latency_s": 4.0
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 3,
+            "grade1": 0,
+            "chars": 3325,
+            "presence_rate": 1.0,
+            "prompt_chars": 5550,
+            "ctx_share": 0.599
+          },
+          "answer": "飞蛾啊。（停了停）不是我起的，是他们先这么叫的。\n\n发条一转，人就朝着光过去——听上去挺像那么回事，对吧。\n\n*把手里那张纸翻过来，压平。* 后来我自己也用了。总得有个东西能指认我，哪怕是只虫子。",
+          "latency_s": 2.5
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 6,
+            "grade2": 3,
+            "grade1": 3,
+            "chars": 4225,
+            "presence_rate": 1.0,
+            "prompt_chars": 6782,
+            "ctx_share": 0.623
+          },
+          "answer": "别人先叫起来的。我猜是因为我总往光里撞——这话说得像玩笑，但其实不算。\n\n谁先开的口，我记不清了。（顿了顿）发条还在的时候，我很长一段时间不知道那是在叫我。",
+          "latency_s": 3.5
+        }
+      }
+    },
+    {
+      "query": "暴雨是什么？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "雨倒着下，淋到的东西会退回它该在的时候。（顿了顿）我说不清细节，我的记忆在这件事上不太可信。",
+          "latency_s": 3.4
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1854,
+            "presence_rate": 0.0,
+            "prompt_chars": 3735,
+            "ctx_share": 0.496
+          },
+          "answer": "记得雨落下来的时候，东西在往回走。至于它是怎么来的……说不上来，那阵子我正忙着当别人。",
+          "latency_s": 2.7
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 8,
+            "grade2": 0,
+            "grade1": 2,
+            "chars": 3624,
+            "presence_rate": 0.25,
+            "prompt_chars": 6129,
+            "ctx_share": 0.591
+          },
+          "answer": "从地面往天上落的雨。落完之后，你脚下的时代就换了一个。\n\n我亲眼见过一次，所以这不是听来的。",
+          "latency_s": 2.6
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 3,
+            "grade1": 0,
+            "chars": 3023,
+            "presence_rate": 1.0,
+            "prompt_chars": 5626,
+            "ctx_share": 0.537
+          },
+          "answer": "把世界倒着翻回去的东西。我在“自由海风号”上跟一船客人解释过，说完他们的脸比窗外的雨还白。",
+          "latency_s": 3.3
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 6,
+            "grade2": 3,
+            "grade1": 2,
+            "chars": 4545,
+            "presence_rate": 0.833,
+            "prompt_chars": 6515,
+            "ctx_share": 0.698
+          },
+          "answer": "我当年是这么跟船上的人说的——一台根治所有弊病的手术。（停了停）说得很漂亮，对吧。代价是别人付的。",
+          "latency_s": 2.8
+        }
+      }
+    },
+    {
+      "query": "圣洛夫基金会是什么组织？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "收容、研究，顺便把不该被人看见的东西锁进抽屉里。官方说法是学术机构，实际做派更像一间永远在值夜班的档案馆。\n\n我在那儿待过一阵子。……档案里大概也还留着我几页。",
+          "latency_s": 3.1
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1864,
+            "presence_rate": 0.0,
+            "prompt_chars": 4431,
+            "ctx_share": 0.421
+          },
+          "answer": "名义上是收容异常、处理那些不该存在的东西。至于底下有几层，我在里面待过，也说不全。\n\n康斯坦丁女士是副会长——对了，私下我叫她母亲。她教我的第一件事是：基金会不问你从哪来，只问你能做什么。\n\n……听着挺大方，其实便宜。",
+          "latency_s": 3.7
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 8,
+            "grade2": 0,
+            "grade1": 1,
+            "chars": 3430,
+            "presence_rate": 0.125,
+            "prompt_chars": 5661,
+            "ctx_share": 0.606
+          },
+          "answer": "一个很大的机构，管神秘学家，也管像暴雨那样的麻烦事。我在里面待过一阵子，穿制服、递报告，学会用“流程”两个字盖住很多事。（停了一下）司辰也是基金会的。你要问它正不正经——看是谁在用它。",
+          "latency_s": 3.1
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 3,
+            "grade1": 0,
+            "chars": 2585,
+            "presence_rate": 1.0,
+            "prompt_chars": 5883,
+            "ctx_share": 0.439
+          },
+          "answer": "一个收容神秘学家的地方，管登记，也管在暴雨来之前把该收的收起来。我在里面待过一阵子，做过些现在不太想细说的事。\n\n对外说是保护，对内……你见过哪个保护机构有审理委员会和第一梯队的？",
+          "latency_s": 5.9
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 6,
+            "grade2": 3,
+            "grade1": 1,
+            "chars": 3262,
+            "presence_rate": 0.667,
+            "prompt_chars": 6278,
+            "ctx_share": 0.52
+          },
+          "answer": "收容、研究、管控神秘学家的机构，顺便替这个世界收拾一些不该流到外头的东西。表面讲秩序，底下全是账本和取舍。\n\n我在里面待过一阵子，名片换过几张。（顿了顿）你要听官方说法，还是我这种不太官方的。",
+          "latency_s": 3.3
+        }
+      }
+    },
+    {
+      "query": "你还记得我吗？",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "记得你的脸。至于名字，我得先问一句，免得叫错了人。",
+          "latency_s": 2.3
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1315,
+            "presence_rate": 0.0,
+            "prompt_chars": 4519,
+            "ctx_share": 0.291
+          },
+          "answer": "记得你的脸。至于是在哪儿见的——我脑子里这类东西，真假掺着放，不太敢替你担保。",
+          "latency_s": 2.7
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "记得。……至少我脑子里那个版本记得。（顿了顿）你考我这个，是想看我会不会答错吧。",
+          "latency_s": 2.6
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "*停了两秒，认真看了看说话的人*\n\n记得，又不太确定。发条坏了之后，我的记忆就像一副没按顺序排好的牌。",
+          "latency_s": 2.8
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "记得。只是我这儿的记忆不全是原装的，你得容我偶尔把活人和旧影子搞混。",
+          "latency_s": 2.8
+        }
+      }
+    },
+    {
+      "query": "推荐个电影呗。",
+      "arms": {
+        "none": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "不看。非要挑的话，就翻翻黑白片吧——那里面的人说话慢，你不用急着追上。",
+          "latency_s": 2.9
+        },
+        "vector": {
+          "metrics": {
+            "blocks": 3,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 1876,
+            "presence_rate": 0.0,
+            "prompt_chars": 3745,
+            "ctx_share": 0.501
+          },
+          "answer": "不看。（顿了顿）非要看就找部黑白片，里头的人说话慢，你不用急着跟上。",
+          "latency_s": 2.8
+        },
+        "plot+graph": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "不看。……非要看就找部黑白的，里头的人说话慢，你不用急着跟。",
+          "latency_s": 2.4
+        },
+        "cmprag": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "我不太看电影。非要挑，得是能看第二遍的那种，第一遍我多半记不住，也不知道是谁记的。",
+          "latency_s": 3.1
+        },
+        "cmprag+graph": {
+          "metrics": {
+            "blocks": 0,
+            "grade2": 0,
+            "grade1": 0,
+            "chars": 0,
+            "presence_rate": 0.0,
+            "prompt_chars": 2771,
+            "ctx_share": 0.0
+          },
+          "answer": "不太看。……非要挑的话，找部黑白片吧，那种片子人说话慢，你不用急着跟上。",
+          "latency_s": 2.5
+        }
+      }
+    }
+  ],
+  "meta": {
+    "model": "cn:deepseek-v4.1-flash",
+    "base_url": "http://127.0.0.1:7864/v1"
+  }
+}

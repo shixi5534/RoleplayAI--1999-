@@ -175,6 +175,19 @@ class CharacterCard(BaseModel):
     tts_pitch: float = Field(1.0, ge=0.5, le=2.0)
     tts_volume: float = Field(1.0, ge=0.0, le=1.0)
 
+    # 声音中心（Audio8 接入）：指向 data/voice/profiles/<id>.json 的声音档案。
+    # 空 = 未绑定，按全局声音方案合成。
+    # 为什么不把音色细节直接写进角色卡：同一套声音要能给多个角色共用（改档案
+    # 一次全体生效），且参考音频是二进制、不该塞进角色 JSON。角色卡只存"引用"。
+    # 上面四个旧字段继续保留并继续生效（作为本条绑定的覆盖值），
+    # 老存档/老前端不需要迁移。
+    voice_profile_id: str = ""
+    # 原声优先：true 时该角色优质于全局方案，优先播游戏原声切片
+    # （对应 VoiceService 的 clip_first 方案；None = 跟随全局方案）
+    voice_prefer_clip: bool | None = None
+    # 原声切片语言偏好：空 = 跟随全局 voice_language
+    voice_clip_lang: str = ""
+
     # ── 角色设定标准化（模型层兜底） ──
     # 入库的任意文本字段统一走 normalize_character_text：空白/标点/列表结构化。
     # 调用链：前端表单 → CharacterUpsert → store._build_card → CharacterCard
@@ -278,6 +291,11 @@ class CharacterUpsert(BaseModel):
     tts_speed: float | None = Field(None, ge=0.5, le=2.0)
     tts_pitch: float | None = Field(None, ge=0.5, le=2.0)
     tts_volume: float | None = Field(None, ge=0.0, le=1.0)
+    # 声音中心（与 CharacterCard 对应）。语义沿用本类的既有约定：
+    # None = 本次不覆盖；空字符串 = 显式解绑（清空引用）。
+    voice_profile_id: str | None = None
+    voice_prefer_clip: bool | None = None
+    voice_clip_lang: str | None = None
 
     # 请求体同样走字段级标准化：避免"空白但非空"的字段（"  "）进入更新语义
     @field_validator(

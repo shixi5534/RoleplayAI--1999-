@@ -144,6 +144,16 @@ class ChatOrchestrator:
         graph_enabled: bool = False,
         graph_max_chunks: int = 3,
         graph_context_max_chars: int = 1200,
+        # —— 图 RAG（compendium_rag 剧本原文第四路；默认关闭，零回归）——
+        compendium: object | None = None,
+        compendium_enabled: bool = False,
+        compendium_max_chunks: int = 3,
+        compendium_context_max_chars: int = 2800,
+        # —— 群飞粒子指令（murmuration；默认关闭，零回归）——
+        # 开启后会在置底块里多一段「可插入 ```murmur JSON 块」的输出契约。
+        # 真正是否播放由前端 murmur-bridge 按频率/时长策略决定，与本参数无关：
+        # 这里只控制「模型知不知道有这个通道」。
+        murmur_enabled: bool = False,
     ) -> None:
         self._llm = llm
         self._emotion = emotion
@@ -219,6 +229,13 @@ class ChatOrchestrator:
         self._graph_enabled = bool(graph_enabled and graph_registry is not None)
         self._graph_max_chunks = max(0, int(graph_max_chunks))
         self._graph_context_max_chars = max(0, int(graph_context_max_chars))
+        # 图 RAG（compendium_rag 剧本原文；第四路检索；独立块头与预算）
+        self._compendium = compendium
+        self._compendium_enabled = bool(compendium_enabled and compendium is not None)
+        self._compendium_max_chunks = max(0, int(compendium_max_chunks))
+        self._compendium_context_max_chars = max(0, int(compendium_context_max_chars))
+        # 群飞粒子指令提示（默认关闭）：只影响置底块是否多一段输出契约
+        self._murmur_enabled = bool(murmur_enabled)
         self._turn_counts: dict[str, int] = {}
         # 长期记忆沉淀游标：记录每个会话已沉淀的历史条数，避免相邻周期整段重复写入
         self._consolidated_cursor: dict[str, int] = {}
@@ -332,17 +349,45 @@ class ChatOrchestrator:
             logger.warning("知识图谱检索失败，本轮跳过：%s", exc)
             return []
 
+    async def _compendium_retrieve(
+        self, query: str, card_obj: object | None
+    ) -> list:
+        """图 RAG 检索（剧本原文片段；独立于 lore 向量 / 剧情 / 关系图谱）。
+
+        链路全在 :mod:`roleplay.core.knowledge.compendium_adapter` 内：
+        实体链接 → 门控 → 双种子 PPR → RRF → 在场重排 → 分数重映射。
+        纯 CPU（PPR + 融合），丢线程池不阻塞事件循环；任何异常只告警返回空，
+        图 RAG 层永不拖垮主链路（降级 = 提示词里没有这一块）。
+        """
+        if not self._compendium_enabled or self._compendium is None:
+            return []
+        try:
+            searcher = self._compendium.get()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("图 RAG 加载失败，本轮跳过：%s", exc)
+            return []
+        if searcher is None:
+            return []
+        try:
+            from .knowledge.compendium_adapter import role_names_from_card
+
+            role_names = role_names_from_card(card_obj)
+            return await asyncio.to_thread(searcher.retrieve, query, role_names)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("图 RAG 检索失败，本轮跳过：%s", exc)
+            return []
+
     async def _gather_context(
         self,
         req: ChatRequest,
         card_obj: object | None,
         character_id: str | None,
-    ) -> tuple[list, list, list, list]:
-        """联网 + 知识库/记忆检索 + 用户画像 + 剧情图谱 + lore 图谱（五路并行，只读）。
+    ) -> tuple[list, list, list, list, list]:
+        """联网 + 知识库/记忆检索 + 用户画像 + 剧情图谱 + lore 图谱 + 图 RAG（六路并行，只读）。
 
-        返回 ``(chunks, profile_chunks, plot_chunks, graph_chunks)``；剧情块与图谱块
-        各自单独一路返回，与 lore 块在提示词里分块渲染、独立预算，互不挤占。
-        与情感检测相互独立，可并行启动；stream() 先等情感、再等本结果。
+        返回 ``(chunks, profile_chunks, plot_chunks, graph_chunks, cmprag_chunks)``；
+        剧情块 / 图谱块 / 图 RAG 块各自单独一路返回，与 lore 块在提示词里分块渲染、
+        独立预算，互不挤占。与情感检测相互独立，可并行启动；stream() 先等情感、再等本结果。
         """
         # 联网检索（可选，本轮实时）：检索 → 切块 → 入库，随后并入知识库检索
         async def _retrieve_task() -> list:
@@ -408,10 +453,24 @@ class ChatOrchestrator:
         async def _graph_task() -> list:
             return await self._graph_retrieve(req.message, character_id)
 
-        rag_chunks, profile_chunks, plot_chunks, graph_chunks = await asyncio.gather(
-            _retrieve_task(), _profile_task(), _plot_task(), _graph_task()
+        # 图 RAG 检索（第六路并行；未启用/门控关门/零命中时为空列表）
+        async def _compendium_task() -> list:
+            return await self._compendium_retrieve(req.message, card_obj)
+
+        (
+            rag_chunks,
+            profile_chunks,
+            plot_chunks,
+            graph_chunks,
+            cmprag_chunks,
+        ) = await asyncio.gather(
+            _retrieve_task(),
+            _profile_task(),
+            _plot_task(),
+            _graph_task(),
+            _compendium_task(),
         )
-        return rag_chunks, profile_chunks, plot_chunks, graph_chunks
+        return rag_chunks, profile_chunks, plot_chunks, graph_chunks, cmprag_chunks
 
     def _build_prompt(
         self,
@@ -423,6 +482,7 @@ class ChatOrchestrator:
         emotion: str,
         plot_chunks: list | None = None,
         graph_chunks: list | None = None,
+        cmprag_chunks: list | None = None,
     ) -> tuple[str, "PromptLayers | None"]:
         """拼装本轮提示词。返回 ``(system_prompt, layers)``。
 
@@ -451,11 +511,14 @@ class ChatOrchestrator:
                 profile_chunks=profile_chunks,
                 plot_chunks=plot_chunks,
                 plot_max_chars=self._plot_context_max_chars,
+                cmprag_chunks=cmprag_chunks,
+                cmprag_max_chars=self._compendium_context_max_chars,
                 graph_chunks=graph_chunks,
                 graph_max_chars=self._graph_context_max_chars,
                 emotion=emotion,
                 prompt_config=self._global_prompt_config,
                 turn_count=turn_count,
+                murmur_enabled=self._murmur_enabled,
             )
             return (layers.system_blocks[0] if layers.system_blocks else ""), layers
         return (
@@ -469,11 +532,14 @@ class ChatOrchestrator:
                 profile_chunks=profile_chunks,
                 plot_chunks=plot_chunks,
                 plot_max_chars=self._plot_context_max_chars,
+                cmprag_chunks=cmprag_chunks,
+                cmprag_max_chars=self._compendium_context_max_chars,
                 graph_chunks=graph_chunks,
                 graph_max_chars=self._graph_context_max_chars,
                 emotion=emotion,
                 prompt_config=self._global_prompt_config,
                 turn_count=turn_count,
+                murmur_enabled=self._murmur_enabled,
             ),
             None,
         )
@@ -532,7 +598,13 @@ class ChatOrchestrator:
             self._gather_context(req, card_obj, character_id)
         )
         emotion_info = await emotion_task
-        chunks, profile_chunks, plot_chunks, graph_chunks = await ctx_task
+        (
+            chunks,
+            profile_chunks,
+            plot_chunks,
+            graph_chunks,
+            cmprag_chunks,
+        ) = await ctx_task
         system_prompt, layers = self._build_prompt(
             req,
             default_card,
@@ -542,6 +614,7 @@ class ChatOrchestrator:
             emotion_info.emotion,
             plot_chunks,
             graph_chunks,
+            cmprag_chunks,
         )
         return system_prompt, emotion_info, character_id, layers
 
@@ -1062,7 +1135,13 @@ class ChatOrchestrator:
             "score": emotion_info.score,
         }
         # 继续等待检索（与情感检测并行中），随后拼装 prompt
-        chunks, profile_chunks, plot_chunks, graph_chunks = await ctx_task
+        (
+            chunks,
+            profile_chunks,
+            plot_chunks,
+            graph_chunks,
+            cmprag_chunks,
+        ) = await ctx_task
         system_prompt, layers = self._build_prompt(
             req,
             default_card,
@@ -1072,6 +1151,7 @@ class ChatOrchestrator:
             emotion_info.emotion,
             plot_chunks,
             graph_chunks,
+            cmprag_chunks,
         )
         # 请求级 LLM override：前端模型切换；无 override 时用 DI 注入的 self._llm
         llm, needs_aclose = self._resolve_llm(req)

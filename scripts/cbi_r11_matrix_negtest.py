@@ -36,6 +36,12 @@ REAL_LOAD, REAL_P10, REAL_REP = m.load, m.P10, m.REPORT
 fails = []
 TALLY = [0, 0, 0]     # [该红的例, 该绿的例, 不走 m.main() 的直读断言]
 # 三个数都由脚本自己统计并在结尾打印，文档里不再手抄（§5-35 的教训：手抄的计数会自己漂）。
+# κ 产物 / 人工标注的仓库快照：本套件只许动内存与临时目录，收尾按**文件名集合**核没动过。
+# 不写成"数量必须为 0" —— 真人标完一落库那必然不成立，而本套件要证的事与它无关。
+_K_DIR = ROOT / "data" / "compendium_rag" / "reports"
+_L_DIR = _K_DIR / "cbi"
+_K_BEFORE = sorted(p.name for p in _K_DIR.glob("cbi_spotcheck_kappa*"))
+_L_BEFORE = sorted(p.name for p in _L_DIR.glob("spotcheck_labels*"))
 
 
 def ck_ok(name, cond):
@@ -105,9 +111,13 @@ run("other-gate-false", True)
 m.load = REAL_LOAD
 
 print("[N5] κ 的详情不再写『未达成』（没测与测了不过混为一谈）⇒ 该红")
+# 这一支的前提是「κ 那格是 false」：主检查只在 `not sub[KAPPA_KEY]` 时才管详情怎么写。
+# 真人标完、κ 变 true 之后，原件里已经没有这个前提了 —— 所以这里**显式把 κ 改回 false**
+# 再造"详情不写未达成"的破坏，让它打的仍是那条真支路，而不是变成一例恒绿的空转。
 def load_detail(name):
     d = REAL_LOAD(name)
     if name == "cbi_result_full.json":
+        d["sub_criteria"][m.KAPPA_KEY] = False
         d["sub_details"]["kappa"] = "已达成"
     return d
 m.load = load_detail
@@ -181,8 +191,20 @@ m.REPORT = REAL_REP.replace("真为 0 的行 23/15/0 条", "真为 0 的行 23/1
 run("sec22-mrr-zero", True)
 m.REPORT = REAL_REP
 
-print("[N16] §2.2 的联合判定退回缩写「+ P10 必修」⇒ 该红（必须与读数 gate 逐字一致）")
-m.REPORT = REAL_REP.replace("**有条件发布 + 必须出 P10 修复计划**", "**有条件发布 + P10 必修**", 1)
+print("[N16] §2.2 的联合判定被写歪 ⇒ 该红（必须与读数 gate 逐字一致）")
+# 锚不能写死某个档位字符串：κ 收口那天档位从「有条件发布…」变成了「发布」，
+# 写死的锚一失效，这句 replace 就静默不生效、检查当然不红 —— 于是"该红"的一例
+# 变成恒绿的空转，而且没有任何输出提示这件事。所以这里从报告里**现取**那一行再改。
+_verdict_line = next((l for l in REAL_REP.split("### 2.2", 1)[-1].split("\n### ", 1)[0].splitlines()
+                      if l.startswith("|") and "联合判定" in l), "")
+_gate = REAL_LOAD("cbi_result_full.json")["gate"]
+assert _verdict_line, "N16 找不到 §2.2 的联合判定行，这一例要改"
+assert REAL_REP.count(_verdict_line) == 1, "N16 的联合判定行不唯一，replace 会打歪"
+# 破坏必须让**读数 gate 那串字真正消失**：往后追加文字是抓不到的（gate 仍是子串），
+# 那样这一例会变成恒绿的空转 —— 所以把 gate 整串换成别的词，且自证换掉了。
+_mutated_verdict = _verdict_line.replace(_gate, "（被改写）")
+assert _gate not in _mutated_verdict, "N16 的破坏没让 gate 串消失，这一例是空转"
+m.REPORT = REAL_REP.replace(_verdict_line, _mutated_verdict, 1)
 run("sec22-verdict", True)
 m.REPORT = REAL_REP
 
@@ -198,13 +220,23 @@ m.REPORT = REAL_REP.replace("### 2.2 答案通道", "### 2.X 答案通道", 1)
 run("sec22-heading-missing", True)
 m.REPORT = REAL_REP
 
-print("[N19] κ 产物凭空出现而 §2.2 仍写「未标」⇒ 该红（门面过期要被抓）")
+print("[N19] κ 凭证已在册而 §2.2 那一行仍写「未标」⇒ 该红（门面过期要被抓，不许静默通过）")
+# 这一支的前提是「正文含『未标』」，而 κ 收口后正文已写 `1.0` —— 锚一失效就变成恒绿空转。
+# 所以**自己把那一行改回「未标」**来造"门面过期"这个场景（凭证用注入点保证在册），
+# 打的仍是 `check_22` 里那条真支路。原件的当前写法由 check_22 的反向支路（156-157 行）管。
 _fake = Path(tempfile.mkdtemp(prefix="kappa_fake_")) / "cbi_spotcheck_kappa_v1_judge_full.json"
 _fake.write_text('{"gate_pass": true}', encoding="utf-8")
 _kap_real = m.KAPPA_FILE_OVERRIDE
 m.KAPPA_FILE_OVERRIDE = _fake
+_krow = next((l for l in REAL_REP.split("### 2.2", 1)[-1].split("\n### ", 1)[0].splitlines()
+              if l.startswith("|") and "人工 κ" in l), "")
+assert _krow, "N19 在 §2.2 里找不到「人工 κ」那一行，这一例要改"
+assert "未标" not in _krow, "N19 的前提变了：正文那一行现在自己就写着『未标』"
+m.REPORT = REAL_REP.replace(_krow, _krow + "｜未标", 1)
+assert "未标" in m.REPORT.split("### 2.2", 1)[-1].split("\n### ", 1)[0], "N19 的破坏没落地"
 run("sec22-kappa-stale", True)
 m.KAPPA_FILE_OVERRIDE = _kap_real
+m.REPORT = REAL_REP
 print("[N19b] 凭证文件名按 (仪器, 判分臂) 两维现推：两臂不许同名，也不许退回旧的单维名")
 _kf = [m.kappa_file_for({"instrument": "v2", "judge_arm": a}).name
        for a in ("judge_v2_r1.jsonl", "judge_v2_r2.jsonl")]
@@ -214,10 +246,11 @@ ck_ok(f"两臂命名 = {_kf}",
 ck_ok("旧的单维命名已不再是任何一列的凭证",
       m.kappa_file_for({"instrument": "v1", "judge_arm": "judge_full.jsonl"}).name
       != "cbi_spotcheck_kappa.json")
-print("     补一句：上面两例都只动内存里的路径/入参，仓库里仍然不许有 κ 产物或人工标注")
-_k = [f.name for f in (ROOT / "data" / "compendium_rag" / "reports").glob("cbi_spotcheck_kappa*")]
-_l = [f.name for f in (ROOT / "data" / "compendium_rag" / "reports" / "cbi").glob("spotcheck_labels*")]
-ck_ok(f"仓库内 κ 产物/标注文件计数 = {len(_k)}/{len(_l)}", not _k and not _l)
+print("     补一句：上面两例都只动内存里的路径/入参；本套件跑完仓库里这些文件必须一字不变")
+_k_after = sorted(f.name for f in _K_DIR.glob("cbi_spotcheck_kappa*"))
+_l_after = sorted(f.name for f in _L_DIR.glob("spotcheck_labels*"))
+ck_ok(f"仓库内 κ 产物/标注文件名集合未变 = {len(_k_after)}/{len(_l_after)}",
+      (_k_after, _l_after) == (_K_BEFORE, _L_BEFORE))
 
 print("[N20] 只改 §2.2 **之外**的一个数（§2.15 正文里的语料字符数）⇒ 不该红："
       "检查只管门面那张表，做成恒红同样不能采信")

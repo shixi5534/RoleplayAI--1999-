@@ -263,7 +263,11 @@
   /**
    * 合成并播放语音。
    * @param {string} text 要朗读的文本
-   * @param {object} opts { voice_id?, speed?, volume?, on_end?, on_error? }
+   * @param {object} opts { character_id?, voice_id?, speed?, volume?, on_end?, on_error? }
+   *
+   * character_id 决定后端套用哪套「角色声音绑定」（档案 + 覆盖参数）。
+   * 不传就等于跳过绑定、只用全局默认 —— 面板里配好的音色会"看起来没生效"，
+   * 所以调用方应当尽量带上当前角色 id。
    */
   async function speak(text, opts) {
     opts = opts || {};
@@ -278,6 +282,7 @@
     // 用 FormData 因为后端是 Form 参数
     const formData = new FormData();
     formData.append("text", text);
+    if (opts.character_id) formData.append("character_id", String(opts.character_id));
     const voiceId = opts.voice_id != null ? opts.voice_id : voiceState.voice_id;
     const speed = opts.speed != null ? opts.speed : voiceState.tts_speed;
     const volume = opts.volume != null ? opts.volume : voiceState.tts_volume;

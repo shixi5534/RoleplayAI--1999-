@@ -148,6 +148,37 @@ def kappa_applies(kp: Path, arm: str) -> tuple[bool, str]:
     return True, f"κ 产物臂={got}，文件名自报自洽"
 
 
+def kappa_product_pass(kp: Path):
+    """凭证**自己报的结论**（`gate_pass`）。读不了 / 没这个字段 ⇒ None（不算过）。
+
+    为什么必须读它，而不是只看「可归属」：`kappa_applies()` 只核断血缘（判分臂 + 自报文件名），
+    血缘对了就说明"这份凭证属于这一列"，**不等于这份凭证说这一列过了**。
+    一份 `gate_pass:false` 的产物，配上读数里手改的 `sub_criteria[...]=true`，
+    只要血缘对得上就能把这一格洗成绿 —— 负向测试 N9 打的就是这个缝。
+    """
+    try:
+        return j(kp).get("gate_pass")
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def total_formula(c: dict, measured) -> tuple:
+    """总式**从 counts 现算**，再与读数自报的 `cbi.measured` 比。
+
+    为什么审计要自己算这一遍：`verdict()` 在六格全 True 时先返回「发布」就**不再看数值**，
+    于是"只把 `cbi.measured` 改成 0.90、六格与 gate 都不动"这种篡改原先抓不到
+    （负向测试 N11 打的就是这里；真正兜住它的是 `cbi_r11_matrix_check.check_22`，
+    但审计自己的 G: 行既然印着 `CBI=`，就该自己核一遍，而不是等人替它核）。
+    `n_tot` 为 0 / 字段缺失 ⇒ None（算不出就是不通过，不是崩溃）。
+    """
+    n_tot = c.get("N_total_effective") or 0
+    if not n_tot:
+        return None, False
+    mine = round(1 - (1.0 * c.get("N_hard", 0) + 0.5 * c.get("N_soft", 0)
+                      + 0.3 * c.get("N_retrieval", 0)) / n_tot, 4)
+    return mine, mine == measured
+
+
 def band(v: float) -> str:
     """目标原文的分档（只看总式）。"""
     return "发布" if v >= 0.97 else ("0.94–0.97 ⇒ 有条件发布" if v >= 0.94 else "禁止发布")
@@ -261,11 +292,17 @@ def build() -> tuple[list, list]:
                 gates[k] = "pending" if kp is not None else "fail"
             else:
                 ok_ap, _ = kappa_applies(kp, arm)
-                gates[k] = "pass" if (v and ok_ap) else "fail"
-        all_ok = w_ok and not sym and not sym_leg and band_ok
-        row(items, f"G:{label}", "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算",
+                # 三重：读数说 true ∧ 可归属 ∧ **凭证自己报 gate_pass=true**。
+                # 少最后一项，一份 gate_pass:false 的产物配手改的读数就能把这一格洗绿。
+                gates[k] = "pass" if (v and ok_ap and kappa_product_pass(kp) is True) else "fail"
+        # 总式自己算一遍：只在六格全 True 时 verdict() 不看数值，这一条补上那个缝。
+        mine_total, total_ok = total_formula(c, d["cbi"]["measured"])
+        all_ok = w_ok and not sym and not sym_leg and band_ok and total_ok
+        row(items, f"G:{label}", "六格闸门键集合与目标双向相等 + 权重/目标/分母一致 + 档位独立复算"
+                                 " + 总式按 counts 现算与读数一致",
             "pass" if all_ok else "fail",
-            f"CBI={d['cbi']['measured']} 现算档位={mine} 读数档位={theirs} "
+            f"CBI={d['cbi']['measured']} 现算总式={mine_total}({'一致' if total_ok else '不符'}) "
+            f"现算档位={mine} 读数档位={theirs} "
             f"双向差={sorted(sym)} legacy 差={sorted(sym_leg)} "
             f"N={c['N_hard']}/{c['N_soft']}/{c['N_retrieval']}÷{c['N_total_effective']} "
             f"人工抽检={kap_state}({kp.name if kp else '推不出文件名'})")

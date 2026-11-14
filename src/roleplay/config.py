@@ -431,6 +431,24 @@ class Settings(BaseSettings):
     graph_extract_max_tokens: int = Field(800, ge=64, le=32_768)  # 抽取 JSON 专用
     graph_extract_timeout: float = Field(60.0, gt=0.0)  # 单块抽取超时
 
+    # ---- 图 RAG（compendium_rag：章节级剧情原文块，独立于剧情层/向量/lore 图谱） ----
+    # 默认关闭（零回归）：关闭 / 库文件缺失 / 门控不过 → 零注入，提示词逐字节不变。
+    # 与 lore 层 graph_* 的区别：数据源是成章原文块（含说话人标签），不是实体关系边，
+    # 因此有独立块头、独立预算、独立候选池，不复用 graph_* 的任何取值。
+    compendium_enabled: bool = False
+    compendium_dir: str = "./data/compendium_rag"  # 已构建库目录（graph.json/chunks.json/*.npz）
+    # 单块原文均 ~918 字（实测 3695 块），沿用 graph_max_chunks=3 会因预算只装下 1 块，
+    # 故条数与预算各自独立：3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
+    compendium_max_chunks: int = Field(3, ge=0, le=20)
+    compendium_context_max_chars: int = Field(2800, ge=0, le=20_000)
+    # 角色种子降权：mode=role 单独使用时分数同构（全部候选同分）实测不可用，
+    # 故必须与查询种子混合（mode=both）；0.3 为 _probe_rerank.py 扫出的最优档。
+    compendium_role_weight: float = Field(0.3, ge=0.0, le=1.0)
+    # PPR 边上限：默认 30 会让在场章节缺位，100 起边际递减（_probe_anchor_modes.py）。
+    compendium_graph_max_edges: int = Field(100, ge=1, le=1000)
+    # RRF 融合后的候选池宽度：先取 pool 再按「她在场」稳定重排，池太窄则重排无意义。
+    compendium_rerank_pool: int = Field(24, ge=1, le=200)
+
     # ---- 角色卡 / 对话记忆 ----
     character_card_path: str = ""  # 留空则使用内置默认角色卡（无名者）
     enable_session_memory: bool = True  # 跨轮次/跨会话记住对话
@@ -485,6 +503,13 @@ class Settings(BaseSettings):
     # 本地开发默认禁用前端缓存；生产部署可设 false 恢复浏览器缓存（建议配合版本化资源）
     static_no_cache: bool = True
 
+    # ---- 群飞粒子指令（murmuration；默认关闭）----
+    # 开启后系统提示词末尾会多一段「可插入 ```murmur JSON 块」的输出契约，
+    # 前端 murmur-bridge 解析并播放粒子动画。默认关：这段提示词每轮都占
+    # token，且会诱导模型输出 JSON，属于需要实测再开的表达通道。
+    # 关闭时提示词逐字节零回归，前端也不会收到任何指令。
+    murmur_enabled: bool = False
+
     # ---- 语音（STT / TTS 后端，均为可选回退） ----
     # 默认全部关闭：前端优先用浏览器原生 Web Speech API；
     # 仅当显式开启后，/voice/* 才走后端适配器（faster-whisper / Edge-TTS）。
@@ -495,6 +520,93 @@ class Settings(BaseSettings):
     edge_tts_default_voice: str = "zh-CN-XiaoxiaoNeural"
     tts_default_format: str = "mp3"
     voice_request_timeout: float = Field(30.0, gt=0.0)  # 语音后端调用超时（秒）
+
+    # ---- 声音中心 / Audio8 TTS（Phase 1 起生效；全部有安全默认值，零回归） ----
+    # 设计约束（与 docs/voice-desktop/voice/AUDIO8_声音中心.md 对齐）：
+    # 1. 默认 "edge"：Audio8 服务未安装时行为与改造前逐字节一致，`/voice/tts` 不变。
+    #    装上 Audio8 后把 ROLEPLAY_VOICE_ENGINE 改成 auto/audio8 才真正切换。
+    # 2. Audio8 走**独立推理服务**（官方 SGLang Omni 适配器暴露 OpenAI 兼容
+    #    /v1/audio/speech），主进程只做 HTTP 客户端：主项目 Python 3.13 与
+    #    Audio8 所需 3.11 环境互不污染，也不把 601M 模型权重塞进本进程显存。
+    # 3. 只监听回环地址。不要把 base_url 指向 0.0.0.0/公网：推理服务无鉴权。
+    voice_engine: Literal["edge", "audio8", "auto"] = "edge"
+    # 主用语言：英文为主线（Audio8 英文克隆是主要用途），中文为兼容能力。
+    # 注意：这一项只决定"用哪套音色/参考音频"，**绝不翻译文本**——
+    # 传入什么文字就念什么文字，语言切换是独立功能。
+    voice_language: Literal["en", "zh"] = "en"
+    # **合成**（TTS）允许使用的语言（逗号分隔，按优先级排列；默认只有 "en"）。
+    #
+    # 这是一个**收窄**开关，不是选择开关：voice_language 必须落在允许集合里，
+    # 否则回落到集合里的第一个。它的存在是为了只暴露一套合成语言时不必去改
+    # profiles / 前端面板里散落的写死判断，那些地方统一问这一个来源，
+    # 否则一定会出现"面板还能选中文、但选了报错"这类半生效状态。
+    #
+    # 它只影响合成。**不影响**：
+    #   - 角色回复的文字语言（那是人设/模型的事，见 post_history_instructions）
+    #   - 游戏原声（frontend/assets/voice/ 里的真人切片）：原声能播几种就几种，
+    #     由 manifest 实际内容决定。早先这里被顺手用来过滤原声库，结果把
+    #     桌面宠物/QQ 的中英配音切换一起关掉了——"合成只出英文"和
+    #     "不许听中文原声"是两件事，别再合并。
+    voice_languages_allowed: str = "en"
+    # 声音方案预设（面板"多方案"下拉）：
+    #   audio8_clone   A 英文 Audio8 克隆（推荐主线）
+    #   clip_first     B 角色原声优先，缺口用 Audio8 补齐
+    #   audio8_preset  C 纯 Audio8 通用预设音色（无参考音频）
+    #   edge_light     D Edge 轻量（免 GPU 回退）
+    #   clip_only      E 仅原声 / 静音（不合成新语音）
+    voice_plan: Literal[
+        "audio8_clone", "clip_first", "audio8_preset", "edge_light", "clip_only"
+    ] = "audio8_clone"
+    # Audio8 合成失败时是否自动回退 Edge TTS（保证"一定有声音"）。
+    # 关掉它的唯一理由是排查音色串味：回退会让英文回复突然变成 Edge 音色。
+    voice_fallback_edge: bool = True
+
+    # ---- Audio8 推理服务连接 ----
+    # 默认**留空**：留空表示"本机没有可用的 Audio8 服务"，`available()` 即为假，
+    # 一切能力查询/回退判断都据此走 Edge，行为与改造前完全一致。
+    # 填成 http://127.0.0.1:9880 之类的地址才算真正接入（不要把回环写成 0.0.0.0，
+    # 推理服务无鉴权，暴露到局域网等于把"读本机文件 + 用别人声纹合成"开放出去）。
+    voice_audio8_base_url: str = ""
+    voice_audio8_api_key: str = ""  # 回环地址通常留空；留空则不发送 Authorization
+    voice_audio8_model: str = "Audio8-TTS-Realistic-0.6b"
+    # 合成超时：0.6B 模型 + 44.1kHz codec 在 6GB 显存上首句可能 10~30s，
+    # 给足 120s；超时按失败处理并（可选）回退 Edge。
+    voice_audio8_timeout: float = Field(120.0, gt=0.0)
+    voice_audio8_response_format: str = "wav"
+    # OpenAI 兼容 /v1/audio/speech 只规定了 input/model/voice/response_format/speed，
+    # 零样本克隆需要的参考音频字段各家本地服务命名不一（ref_audio_path /
+    # ref_audio / speaker_wav ...）。因此这里用**可配置字段映射**，而不是在代码里
+    # 猜死一个名字：键=本项目的规范参数名，值=服务端真实字段名。
+    # 例：ROLEPLAY_VOICE_AUDIO8_PARAM_MAP={"ref_audio":"ref_audio_path","ref_text":"prompt_text"}
+    voice_audio8_param_map: str = ""
+    # 参考音频传给服务端的形式：path（本机绝对路径，服务与本进程同机时最省事）
+    # 或 base64（跨机部署 / 服务端无共享文件系统时用）。
+    voice_audio8_ref_mode: Literal["path", "base64"] = "path"
+    # 引擎真实支持的参数白名单（JSON 数组字符串）。面板"合成参数"页**只渲染这里
+    # 出现的参数**——宁可不显示，也不做假滑块。留空 = 只有 speed/language。
+    # 例：ROLEPLAY_VOICE_AUDIO8_SUPPORTED_PARAMS=["speed","temperature","seed"]
+    voice_audio8_supported_params: str = '["speed"]'
+    # 6GB 显存（RTX 4050 Laptop 实测 6141MiB）下 0.6B 模型只能跑单 worker，
+    # 并发请求必须串行排队，否则直接 OOM。上限 >1 仅在大显存机器上才有意义。
+    voice_audio8_max_concurrency: int = Field(1, ge=1, le=8)
+    voice_audio8_queue_timeout: float = Field(180.0, gt=0.0)
+
+    # ---- Audio8 推理服务生命周期（可选托管；默认不托管，由用户自己起） ----
+    # 托管时主进程只负责 spawn 子进程与健康检查，不 import 任何 Audio8 代码。
+    voice_audio8_autostart: bool = False
+    voice_audio8_command: str = ""  # 启动命令（含独立 Python 3.11 解释器路径）
+    voice_audio8_workdir: str = ""  # 命令工作目录（通常是 Audio8 仓库根）
+    voice_audio8_health_path: str = "/health"
+
+    # ---- 声音中心数据目录（均不入库：见 .gitignore） ----
+    # 空 = 按仓库布局自动定位 data/voice/{profiles,references,cache}
+    voice_data_dir: str = ""
+    # 音色克隆参考音频限制：过短学不出音色，过长（>60s）拖慢推理且收益递减。
+    voice_ref_min_sec: float = Field(3.0, gt=0.0)
+    voice_ref_max_sec: float = Field(60.0, gt=0.0)
+    voice_ref_max_bytes: int = Field(25 * 1024 * 1024, gt=0)
+    # 合成结果磁盘缓存上限（按宿主文件系统计；超限按最久未用淘汰）
+    voice_cache_max_bytes: int = Field(512 * 1024 * 1024, gt=0)
 
     # ---- QQ 渠道（NapCatQQ / OneBot v11） ----
     # 让一个 QQ 号（建议小号）通过 NapCat 协议端登录，把消息转成 OneBot v11

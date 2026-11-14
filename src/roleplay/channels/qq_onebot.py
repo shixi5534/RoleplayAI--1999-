@@ -360,12 +360,24 @@ class QQChannel:
             return f"语音回复：{state}，配音：{self._voice.get_lang(session_id)}。用法：{prefix}voice on|off"
         if cmd == "lang":
             arg = body[len(cmd):].strip().lower()
+            wanted = ""
             if arg in ("zh", "中", "中文", "zh-cn"):
-                self._voice.set_lang(session_id, "zh")
-                return "配音已切换：中文。"
-            if arg in ("en", "英", "英文", "english", "en-us"):
-                self._voice.set_lang(session_id, "en")
-                return "配音已切换：英文。"
+                wanted = "zh"
+            elif arg in ("en", "英", "英文", "english", "en-us"):
+                wanted = "en"
+            if wanted:
+                # 能切哪种语言，取决于原声库里实际录了哪些，跟"合成语言白名单"
+                # 无关——后者管的是 TTS 只出英文，不该连听中文原声一起禁掉。
+                service = getattr(self._voice, "available_langs", None)
+                available = service() if callable(service) else []
+                if available and wanted not in available:
+                    # 不谎报"已切换"：说了切换但实际还念另一种语言，
+                    # 用户只会以为语音坏了。直接说清原声库里有哪几种。
+                    return (
+                        f"原声库没有 {wanted} 配音（现有：{'/'.join(available)}）。"
+                    )
+                self._voice.set_lang(session_id, wanted)
+                return f"配音已切换：{'英文' if wanted == 'en' else '中文'}。"
             return (
                 f"当前配音：{self._voice.get_lang(session_id)}。"
                 f"用法：{prefix}lang zh|en（只影响语音，不影响回复语种）"

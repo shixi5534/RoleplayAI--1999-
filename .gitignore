@@ -14,6 +14,10 @@ data/*
 !data/lore/
 !data/characters/
 !data/knowledge/
+#   声音中心运行数据（data/voice/{profiles,bindings,references,cache,runtime.json}）
+#   已被上面的 data/* 覆盖，这里显式写明是为了留痕：里面有**用户声纹**
+#   （克隆参考音频）与角色声音档案，属于本机私有数据，任何情况下都不入库。
+data/voice/
 data/lore/_bilibili_tmp/
 # 知识库排除项（2026-09-12 入库策略：核心可检索产物 21MB 入库，其余 152MB 排除）
 #   向量库：绑定具体嵌入模型（本项目为 nomic-embed-text），换模型即失效且可重建
@@ -68,6 +72,9 @@ models/**/*.onnx
 models/**/*.safetensors
 models/bge-reranker-large/
 models/bge-reranker-v2-m3/
+#   Audio8-TTS 模型权重（声音中心，约 601 M + 44.1 kHz codec）。
+#   从 HuggingFace（Edge0/Audio8-TTS-Realistic-0.6b）重新下载即可，属可再生派生物。
+models/audio8/
 #   漂移实验的一次性嵌入缓存（73 M），派生物
 data/knowledge/_audit/_drift_embed_cache.npz
 

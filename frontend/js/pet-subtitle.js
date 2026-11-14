@@ -99,9 +99,30 @@
 
   function refreshLangBadge() {
     if (!elBadge) return;
-    let lang = "zh";
+    let lang = "en";
     const v = window.RoleplayPetVoice;
     if (v && typeof v.getLang === "function") lang = v.getLang();
+    // 只有原声库真的只有一种配音时，徽章才降级成纯标签——点了不会切换的
+    // 按钮比没有更糟。注意 getAllowedLangs() 读的是**原声库实际有配音的
+    // 语言**，跟 TTS 合成语言白名单无关：合成只出英文时，中配原声照样能切。
+    const allowed = (v && typeof v.getAllowedLangs === "function")
+      ? v.getAllowedLangs() : null;
+    const switchable = !allowed || allowed.length > 1;
+    if (!switchable) {
+      elBadge.innerHTML = lang === "zh" ? "<b>中</b>" : "<b>EN</b>";
+      elBadge.title = "这个角色的原声库里只有一种配音";
+      try {
+        elBadge.removeAttribute("role");
+        elBadge.removeAttribute("tabindex");
+        elBadge.setAttribute("aria-pressed", "false");
+      } catch (_) { /* ignore */ }
+      return;
+    }
+    elBadge.title = "切换配音（中配 / 英配）";
+    try {
+      elBadge.setAttribute("role", "button");
+      elBadge.setAttribute("tabindex", "0");
+    } catch (_) { /* ignore */ }
     // 当前配音高亮：<b>中</b>/<i>EN</i>（aria-pressed 暴露当前是否英配）
     elBadge.innerHTML = lang === "zh"
       ? "<b>中</b><i>/EN</i>"

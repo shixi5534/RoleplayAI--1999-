@@ -44,7 +44,7 @@ RELATIVE_SCORE_GATE = 0.85
 # 实测（2026-09-12 真实对话诊断）5 块只剩 2 块，而答案块常在第 3~5 位
 # （「Baccarola, at last you've graced us with your presence」0.750 被丢，
 #   「That lump of flesh is...Arcana?」0.840 被丢）。故这两组只留绝对下限。
-BUDGETED_SCORE_GROUPS = ("plot_graph", "plot_lexical")
+BUDGETED_SCORE_GROUPS = ("plot_graph", "plot_lexical", "cmprag")
 
 
 def _score_group(meta: dict) -> str:
@@ -58,6 +58,7 @@ def _score_group(meta: dict) -> str:
     | ``events`` | 长期记忆（原始余弦，未经混合重排） | 0.5–0.75 |
     | ``plot_graph`` | 剧情图谱（三通道 RRF 融合后归一到分数带） | 0.6–1.0 |
     | ``plot_lexical`` | 剧情词法兜底（同一分数带内归一） | 0.6–1.0 |
+    | ``cmprag`` | 图 RAG 剧本原文（按名次归一到分数带） | 0.6–1.0 |
     | ``profile`` | 用户画像（余弦 × 重要性） | 0–1 |
 
     历史缺陷：合并列表后套同一个 ``0.85 × top1``，导致 lore 命中强时长期记忆
@@ -72,6 +73,13 @@ def _score_group(meta: dict) -> str:
     via = str(meta.get("via") or "")
     if via in ("plot_graph", "plot_lexical"):
         return via
+    # 图 RAG（compendium_rag 剧本原文块）：**必须独立成组**。
+    # 归入 "vector" 会与 lore 资料块争同一个 0.85 相对门——实测 compendium 侧
+    # 输出的块只有 3 条且分差极小，混进 461 条 lore 里会被整批挤掉。
+    # 它同时又属「上游已按条数+字符双预算限量」的通道（见 BUDGETED_SCORE_GROUPS），
+    # 故豁免相对门，只受绝对下限约束。
+    if via == "cmprag":
+        return "cmprag"
     ns = str(meta.get("namespace") or "")
     if ns.startswith("events"):
         return "events"
@@ -208,6 +216,8 @@ def _source_label(meta: dict) -> str:
         base = "联网资料"
     elif ns == "profile" or ns.startswith("profile:"):
         base = "用户资料"
+    elif ns == "cmprag":
+        base = "亲历场景"
     else:
         base = "资料"
     section = meta.get("section") or meta.get("title") or ""
@@ -310,6 +320,51 @@ def build_graph_context(
     return "\n".join(lines)
 
 
+# 图 RAG（compendium_rag 剧本原文）块默认字符预算。
+# 单块均 918 字（3,695 块 / 2,521,139 字），故 2800 ≈ 装得下 3 块；
+# 与 graph 的 1200 完全解耦——共用预算会让本层只装得下 1 块。
+_CMPRAG_MAX_CHARS = 2800
+
+# 图 RAG 块头兜底（角色卡 prompt_config.header_templates["cmprag"] 优先，
+# 卡里没写时才用这段）。口径要点：这是「你亲历场景的原文」，带说话人标签；
+# 只能按片段里谁说了什么来讲，片段外一律不知道；不得把别人台词当成自己说的。
+_CMPRAG_HEADER = (
+    "【你亲历过的场景（剧本原文片段）】\n"
+    "每段开头标着说话人。先看说话人：只有说话人里出现你的名字，才说明你当时在场；"
+    "说话人里没有你的，你当时不在场，只能当作听来的讲。\n"
+    "- 只能讲片段里谁说了什么，片段之外的事一律不知道；\n"
+    "- 千万不要把别人的台词当成自己说的；\n"
+    "- 与当前话题无关时忽略即可。"
+)
+
+
+def build_cmprag_context(
+    chunks: list[RetrievedChunk], max_chars: int = 2800, header: str | None = None
+) -> str:
+    """图 RAG 检索结果 → 「【你亲历过的场景】」提示词块。
+
+    与 build_plot_context 同构（复用 _filter_chunks 与 _source_label），但：
+    - 独立块头与独立预算（默认 2800 字符），不挤占 lore/剧情/关系块；
+    - 正文自带 ``**说话人**：`` 前缀（compendium 语料原样），块头据此教模型判在场；
+    - 空结果返回空串（调用方跳过，不产生空块）。
+    """
+    usable = _filter_chunks(chunks)
+    if not usable:
+        return ""
+    lines: list[str] = [header or _CMPRAG_HEADER, ""]
+    used = 0
+    for c in usable:
+        text = c.text.strip()
+        if used + len(text) > max_chars and used > 0:
+            break
+        # 单块就超预算时截断（语料块偶有超长段落），保证整块不突破预算
+        if len(text) > max_chars:
+            text = text[:max_chars].rstrip() + "…"
+        used += len(text)
+        lines.append(f"（{_source_label(c.metadata)}）{text}")
+    return "\n".join(lines)
+
+
 def build_profile_context(
     chunks: list[RetrievedChunk], max_chars: int = 1200, header: str | None = None
 ) -> str:
@@ -383,6 +438,44 @@ def build_emotion_strategy_block(
     if not strategy or not strategy.strip():
         return ""
     return (template or _EMOTION_STRATEGY_TEMPLATE).format(value=strategy.strip())
+
+
+# ─────────────────── 群飞粒子指令（murmuration，可选） ───────────────────
+# 计划 15.5 节的标准 L2 模板 + L3 角色扮演补充。三条硬约束写进块里：
+#   1) 每轮最多一次，且「不用」是默认状态（否则模型会把它当句号用）；
+#   2) 只表达自己的状态，不索取用户行动、不带隐私（动画会盖在聊天区上，
+#      写进去的文字等于公开贴出来）；
+#   3) 它是装饰，不是通道——prompt 只是降低滥用，安全边界在执行侧
+#      （directive 只允许 hex 色 / grid|random / 恰好一个 assemble）。
+#
+# 默认不注入：这段提示词每轮都占 token，且会诱导模型输出 JSON；
+# 由 config 的 murmur_enabled 显式打开（零回归）。
+_MURMUR_TEMPLATE = """【群飞粒子】你可以在确有必要时插入一个 ```murmur 代码块，内容为 JSON：
+{{"scatter":{{"seeds":"grid"}},"assemble":{{"number":-0.31}},"hold":1200}}
+
+规则：
+1. 每轮最多一次；不使用是默认状态。
+2. assemble 只使用 number 或 text 之一；text 不超过 8 个字符。
+3. 只表达自己的短暂状态，不要求用户行动，不写入隐私信息。
+4. 不输出未列出的字段，不输出 URL、HTML 或代码。
+5. 它不能改变曝光、音乐、设备或用户环境。
+6. 这是表达「难以直接说出口的状态」的罕见通道：只在明显情绪转折时使用，
+   不作常规装饰，也不保证对方一定看见；不要在同一段回复里解释它、
+   不要提及代码块本身、不要向对方复述 JSON。"""
+
+
+def build_murmur_block(
+    enabled: bool = False, template: str | None = None
+) -> str:
+    """群飞粒子指令提示块。未启用 → 空串（零回归）。
+
+    注意：模板里有大量 JSON 花括号，因此这里用 ``str.replace`` 而非
+    ``.format()``——后者会把 ``{"scatter"...}`` 当成占位符直接抛
+    KeyError，且未来任何一次 JSON 示例编辑都会重新踩这个坑。
+    """
+    if not enabled:
+        return ""
+    return (template or _MURMUR_TEMPLATE).replace("{{", "{").replace("}}", "}")
 
 
 # ───────────────────────── P1-2：动态长度提示 ─────────────────────────
@@ -568,12 +661,15 @@ def _compose_prompt_parts(
     profile_chunks: list[RetrievedChunk] | None = None,
     plot_chunks: list[RetrievedChunk] | None = None,
     plot_max_chars: int | None = None,
+    cmprag_chunks: list[RetrievedChunk] | None = None,
+    cmprag_max_chars: int | None = None,
     graph_chunks: list[RetrievedChunk] | None = None,
     graph_max_chars: int | None = None,
     emotion: str | None = None,
     prompt_config: PromptConfig | None = None,
     repetition_block: str | None = None,
     turn_count: int = 0,
+    murmur_enabled: bool = False,
 ) -> tuple[str, list[str], list[str]]:
     """计算提示词的三段：**核心人设 / 上下文块 / 置底块**。
 
@@ -634,6 +730,16 @@ def _compose_prompt_parts(
         text = blocks.get(name)
         if text:
             context_blocks.append(text)
+    # 图 RAG 块：compendium_rag 剧本原文（带说话人标签，可判「当时在不在场」），
+    # 独立块头与独立预算；放在 lore 资料块之后、剧情/关系块之前。
+    # 开关关闭 / 门控未开 / 零命中时 cmprag_chunks 为空 → 零注入（逐字节零回归）。
+    cmprag_ctx = build_cmprag_context(
+        cmprag_chunks or [],
+        max_chars=cmprag_max_chars or _CMPRAG_MAX_CHARS,
+        header=cfg.header_templates.get("cmprag"),
+    )
+    if cmprag_ctx:
+        context_blocks.append(cmprag_ctx)
     # 剧情记忆块：独立于 lore 资料块渲染（独立预算、来源标签），
     # 放在资料块之后、置底指令之前；未启用剧情层时 plot_chunks 为空 → 零注入。
     plot_ctx = build_plot_context(
@@ -695,7 +801,14 @@ def _compose_prompt_parts(
         )
         if anchors_block:
             tail_blocks.append(anchors_block)
-    # 6) 复读抑制块：最末位（紧贴生成点）
+    # 6) 群飞粒子指令（可选，默认关闭）：放在锚点之后、复读抑制之前。
+    #    排在锚点后是因为它是一份「输出格式契约」，越靠近生成点越容易被遵守；
+    #    但必须早于复读抑制——后者是本轮唯一最末位的块（负向清单），
+    #    若被指令块压在下面，模型会先看到示例 JSON 再看到禁令。
+    murmur_block = build_murmur_block(murmur_enabled)
+    if murmur_block:
+        tail_blocks.append(murmur_block)
+    # 7) 复读抑制块：最末位（紧贴生成点）
     if repetition_block:
         tail_blocks.append(repetition_block)
     return persona, context_blocks, tail_blocks
@@ -712,12 +825,15 @@ def build_roleplay_messages(
     profile_chunks: list[RetrievedChunk] | None = None,
     plot_chunks: list[RetrievedChunk] | None = None,
     plot_max_chars: int | None = None,
+    cmprag_chunks: list[RetrievedChunk] | None = None,
+    cmprag_max_chars: int | None = None,
     graph_chunks: list[RetrievedChunk] | None = None,
     graph_max_chars: int | None = None,
     emotion: str | None = None,
     prompt_config: PromptConfig | None = None,
     repetition_block: str | None = None,
     turn_count: int = 0,
+    murmur_enabled: bool = False,
 ) -> PromptLayers:
     """拼装 P1-1 **分层消息**：核心人设/画像/RAG 各自成 system 消息，动态指令进 user 前缀。
 
@@ -737,12 +853,15 @@ def build_roleplay_messages(
         profile_chunks=profile_chunks,
         plot_chunks=plot_chunks,
         plot_max_chars=plot_max_chars,
+        cmprag_chunks=cmprag_chunks,
+        cmprag_max_chars=cmprag_max_chars,
         graph_chunks=graph_chunks,
         graph_max_chars=graph_max_chars,
         emotion=emotion,
         prompt_config=prompt_config,
         repetition_block=repetition_block,
         turn_count=turn_count,
+        murmur_enabled=murmur_enabled,
     )
     return PromptLayers(
         system_blocks=[persona, *context_blocks],
@@ -761,12 +880,15 @@ def build_roleplay_prompt(
     profile_chunks: list[RetrievedChunk] | None = None,
     plot_chunks: list[RetrievedChunk] | None = None,
     plot_max_chars: int | None = None,
+    cmprag_chunks: list[RetrievedChunk] | None = None,
+    cmprag_max_chars: int | None = None,
     graph_chunks: list[RetrievedChunk] | None = None,
     graph_max_chars: int | None = None,
     emotion: str | None = None,
     prompt_config: PromptConfig | None = None,
     repetition_block: str | None = None,
     turn_count: int = 0,
+    murmur_enabled: bool = False,
 ) -> str:
     """拼装最终 system prompt：人设 → 语气 → 【用户资料】→ 【角色资料库】。
 
@@ -805,11 +927,14 @@ def build_roleplay_prompt(
         profile_chunks=profile_chunks,
         plot_chunks=plot_chunks,
         plot_max_chars=plot_max_chars,
+        cmprag_chunks=cmprag_chunks,
+        cmprag_max_chars=cmprag_max_chars,
         graph_chunks=graph_chunks,
         graph_max_chars=graph_max_chars,
         emotion=emotion,
         prompt_config=prompt_config,
         repetition_block=repetition_block,
         turn_count=turn_count,
+        murmur_enabled=murmur_enabled,
     )
     return "\n\n".join([persona, *context_blocks, *tail_blocks])

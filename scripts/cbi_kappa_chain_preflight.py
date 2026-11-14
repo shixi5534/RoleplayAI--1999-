@@ -6,7 +6,9 @@
 这里把 `spotcheck → 产物 → calculator` 整链灌一遍。
 
 **合成标注只写在系统临时目录**：人工那一臂的定义就是人怎么判，造标注进仓库 = 自己糊闸门。
-运行前后都会断言仓库里 `spotcheck_labels*` / `cbi_spotcheck_kappa*` 的文件数为 0。
+运行前后都会断言仓库里 `spotcheck_labels*` / `cbi_spotcheck_kappa*` 的**文件集合一字不变**
+（新增/消失/改名都算失败）—— 断的是"这条链一个字节都没写进仓库"，不是"仓库里没有这类文件"。
+后者是机器时代的写法：真人标完一落库，这个断言就恒红，而它想说的事其实一直成立。
 
 用法：`PYTHONIOENCODING=gbk .venv/Scripts/python.exe scripts/cbi_kappa_chain_preflight.py`
 （强制 gbk 是故意的：这一步同时验证控制台编码不会让真流程在落盘后抛 UnicodeEncodeError。）
@@ -48,8 +50,14 @@ def check(name, got, want):
 
 
 def repo_artifacts():
-    return (len(list(CBI.glob("spotcheck_labels*")))
-            + len(list(REPORTS.glob("cbi_spotcheck_kappa*"))))
+    """仓库里现存的 (人工标注, κ 产物) 文件名集合 —— 按名字，不按数量。
+
+    数量写法（`count == 0`）只在"还没标过"时成立：真标注一落库就恒红，
+    而它想守的"合成标注不许写进仓库"在真标注存在时**照样成立**。
+    比对集合而不是数：新增、消失、改名都能被抓住，且与"已有几份"无关。
+    """
+    return (sorted(p.name for p in CBI.glob("spotcheck_labels*")),
+            sorted(p.name for p in REPORTS.glob("cbi_spotcheck_kappa*")))
 
 
 def run_chain(sc, calc, inst, n_extra, tmp, arm=None):
@@ -84,7 +92,11 @@ def run_chain(sc, calc, inst, n_extra, tmp, arm=None):
 
 
 def main() -> int:
-    check("运行前仓库里没有人工标注/κ 产物", repo_artifacts(), 0)
+    # 前置快照：这条链跑完必须一个字节都没往仓库里写。
+    # 不断言"仓库里为 0"——真人标过之后那必然不成立，而本脚本要证的事与它无关。
+    artifacts_before = repo_artifacts()
+    print(f"运行前仓库里的人工标注/κ 产物：labels={artifacts_before[0]} "
+          f"kappa={artifacts_before[1]}（本条只要求跑完不变，不要求为空）")
     sc, calc = load("cbi_spotcheck"), load("cbi_calculator")
     print("[0] 两个脚本各存一份的判据字符串")
     check("GATE_RULE == KAP_RULE（否则一落标就报漂移）", sc.GATE_RULE, calc.KAP_RULE)
@@ -169,7 +181,8 @@ def main() -> int:
               ("机判列与当前判分臂不符" in fired, "CBI_STAGE=plan" in fired), (True, True))
         check("守卫在写盘之前：没留下半份 κ 产物", sc.RESULT.exists(), False)
 
-    check("运行后仓库里仍然没有人工标注/κ 产物", repo_artifacts(), 0)
+    check("运行后仓库里的人工标注/κ 产物一字不变（这条链没往仓库写）",
+          repo_artifacts(), artifacts_before)
     print("\nRESULT:", "全部通过" if not FAILS else "FAIL -> " + ", ".join(FAILS))
     return 1 if FAILS else 0
 

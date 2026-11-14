@@ -59,6 +59,13 @@ def sandbox(tmp: Path, with_graph: bool = True):
     for f in ("spotcheck_sheet.json", "spotcheck_sheet_v2.json",
               "faithfulness_applicability.json"):
         shutil.copyfile(R / "reports" / "cbi" / f, tmp / "reports" / "cbi" / f)
+    # κ 凭证与人工标注也要照原样搬进来：审计那一格的判法是"产物在册吗、属于这一列吗、
+    # 自己报过吗"。沙箱里不放它们，「原件」这一支测的就不是仓库的真实状态，
+    # 而是一个机器时代才有的空仓库 —— C 支会因此恒判 pending。
+    for p in sorted((R / "reports").glob("cbi_spotcheck_kappa*.json")):
+        shutil.copyfile(p, tmp / "reports" / p.name)
+    for p in sorted((R / "reports" / "cbi").glob("spotcheck_labels*.json")):
+        shutil.copyfile(p, tmp / "reports" / "cbi" / p.name)
     for f in ("P9_CBI报告.md", "entity_disambiguation_rules.md",
               "P10口径裁决_N_retrieval能力读数.md"):
         shutil.copyfile(ROOT / "docs" / "compendium-rag" / f,
@@ -103,6 +110,35 @@ def failing_ids(items):
     return {x["id"] for x in items if x["status"] == "fail"}
 
 
+# κ 收口（2026-10-12 晚）之后，**原件**里的 κ 那一格已经是 true、产物在册、
+# 档位是「发布」。而下面好几例（C0 / N10a）要演的恰恰是"还没落标"那个阶段。
+# 所以这里把那个阶段**显式搭出来**，而不是指望原件停在那个阶段：
+# 把三列读数改成 κ=false + 旧档位，并保证沙箱里没有 κ 产物。
+PRE_KAPPA_GATE = "有条件发布 + 必须出 P10 修复计划"
+KAPPA_KEY = "人工抽检 kappa>=0.80"
+READING_FILES = ("cbi_result_full.json", "cbi_result_v2instrument.json",
+                 "cbi_result_v2instrument_v2_r2.json")
+
+
+def stage_pre_kappa(m):
+    """把沙箱倒回"人工 κ 还没落标"那一刻：读数里 κ=false、档位是旧档、没有 κ 产物。
+
+    为什么必须显式倒：这些负例的立论是"产物不在 ⇒ pending、产物在而档位没跟上 ⇒ fail"。
+    真人标完之后原件不再处于那个状态，靠原件当背景会让这些例子静默变成空转
+    （实测过：会报 got=0 want=3）。倒带只打沙箱副本，仓库原件不动。
+    """
+    for nm in READING_FILES:
+        def reset(d):
+            d["sub_criteria"][KAPPA_KEY] = False
+            d["gate"] = PRE_KAPPA_GATE
+            d["sub_details"]["kappa"] = "未达成 —— 只能由人出（本负例把状态倒回落标前）"
+        patch(m.REPORTS / nm, reset)
+    # 凭证也得撤走：这一格是"产物在册吗"驱动的 —— 产物在而读数说 false 判的是 fail，
+    # 只有产物真的不在才是 pending。不倒这一步，C0 求的"三条等人"根本到不了。
+    for p in sorted(m.REPORTS.glob("cbi_spotcheck_kappa*.json")):
+        p.unlink()
+
+
 def main() -> int:
     watched = [R / "graph.json", R / "reports" / "cbi_result_full.json",
                R / "reports" / "cbi_testset_500.json"]
@@ -111,17 +147,30 @@ def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="aud_base_"))
     m = sandbox(base)
     items, problems, ov = result(m)
-    print("[C] 原件 ⇒ 绿，且只挂三条 pending（人工 κ）")
+    print("[C] 原件（κ 已收口）⇒ 绿、达成、零阻塞")
     ck("problems 为空", problems, [])
-    ck("达成 = False", ov["objective_achieved"], False)
-    ck("pending 恰好是三列的 κ", len(ov["blocking"]), 3)
-    ck("全部 pending 都是人工抽检那格",
-       all("人工抽检" in b for b in ov["blocking"]), True)
+    ck("达成 = True", ov["objective_achieved"], True)
+    ck("没有阻塞项（κ 三件凭证都在册且为 true）", ov["blocking"], [])
     ck("无 fail", ov["failing"], [])
     ck("零云端记为 unverified 而不是 pass", ov["unverified"], ["D:零云端"])
     ck("审计确实覆盖了目标的六格（每列 6 条 gate 条目 + 1 条 legacy）",
        sum(1 for x in items if x["id"].startswith("gate:")), 3 * 7)
     ck("反空转：条目数够", len(items) >= 30, True)
+
+    print("[C0] 倒回『κ 还没落标』那一刻 ⇒ 必须只挂三条 pending、且不算达成"
+          "（这一支护的是『没测』与『测了不过』分得开）")
+    t = Path(tempfile.mkdtemp(prefix="aud_c0_"))
+    m0 = sandbox(t)
+    stage_pre_kappa(m0)
+    items0, prob0, ov0 = result(m0)
+    ck("problems 为空（倒回落标前不算\"不符\"，只是还没出）", prob0, [])
+    ck("pending 恰好是三列的 κ", len(ov0["blocking"]), 3)
+    ck("全部 pending 都是人工抽检那格",
+       all("人工抽检" in b for b in ov0["blocking"]), True)
+    ck("三列 κ 那一格都是 pending，不是 pass 也不是 fail",
+       sorted(x["status"] for x in items0 if x["id"].endswith(":人工抽检 kappa>=0.80")),
+       ["pending"] * 3)
+    ck("此刻不算达成", ov0["objective_achieved"], False)
 
     print("[N1] 删掉一个闸门键 ⇒ 双向相等必须炸")
     t = Path(tempfile.mkdtemp(prefix="aud_n1_"))
@@ -210,6 +259,11 @@ def main() -> int:
     print("[N9b] κ 产物在**旧命名**（只按仪器命名）的位置、或出自别的判分臂 ⇒ 这一列不许记 pass，"
           "也不许记『等人出』；它是别人的凭证")
     t = Path(tempfile.mkdtemp(prefix="aud_n9b_"))
+    # 先拍一份对照：这一例的立论是"破坏只打目标那一列"，所以另一列该保持什么状态，
+    # 要问当下这一份仓库，不能再用机器时代写死的 pending（真凭证落库后它就是 pass 了）。
+    items_ctrl, _, _ = result(sandbox(Path(tempfile.mkdtemp(prefix="aud_n9b_ctrl_"))))
+    other_before = [x["status"] for x in items_ctrl
+                    if x["id"] == "gate:v2 × 尺子 v1:人工抽检 kappa>=0.80"]
     m9b = sandbox(t)
     wrong = t / "reports" / m9b.kappa_name("v2", "judge_v2_r2.jsonl")
     wrong.write_text(json.dumps({"gate_pass": True, "instrument": "v2",
@@ -226,9 +280,10 @@ def main() -> int:
            for x in items9b), True)
     ck("也不许记成等人（blocking 里没有它）",
        any(b.startswith("gate:v2 × 尺子 v2:人工抽检") for b in ov9b["blocking"]), False)
-    ck("另一臂那一列不受影响，仍是 pending",
-       any(x["id"] == "gate:v2 × 尺子 v1:人工抽检 kappa>=0.80" and x["status"] == "pending"
-           for x in items9b), True)
+    other_after = [x["status"] for x in items9b
+                   if x["id"] == "gate:v2 × 尺子 v1:人工抽检 kappa>=0.80"]
+    ck(f"另一臂那一列不受影响，仍是 {other_before}",
+       other_after == other_before, True)
 
     print("[N9c] 凭证自报的文件名与实际不符（命名分叉）⇒ 同样不许过")
     t = Path(tempfile.mkdtemp(prefix="aud_n9c_"))
@@ -248,6 +303,10 @@ def main() -> int:
           "这是『拿新产物配旧读数』那种假绿，审计不许让它过")
     t = Path(tempfile.mkdtemp(prefix="aud_n10a_"))
     m10 = sandbox(t)
+    # 先把三列定格在"落标前"（κ=false + 旧档位），再补凭证、再手改 sub_criteria=true：
+    # 这样 gate 字段仍是旧档，而现算是"发布"，两下不符 ⇒ 三列都该炸。
+    # 不先倒带的话，原件已经是"发布"、新产物配新读数本来就是合法的，这一例会变成恒绿空转。
+    stage_pre_kappa(m10)
     for inst, arm, g in (("v1", "judge_full.jsonl", "cbi_result_full.json"),
                         ("v2", "judge_v2_r1.jsonl", "cbi_result_v2instrument.json"),
                         ("v2", "judge_v2_r2.jsonl", "cbi_result_v2instrument_v2_r2.json")):
@@ -304,10 +363,14 @@ def main() -> int:
        sum(1 for f in ov12["failing"] if f.endswith(":legacy")), 3)
     ck("且不再有任何 waived", ov12["waived"], [])
 
-    print("[C2] 原件再跑一次 ⇒ 必须回到只有三条 pending")
+    print("[C2] 原件再跑一次 ⇒ 必须回到 κ 已收口的状态：零阻塞、达成 = True")
     items_c2, prob_c2, ov_c2 = result(sandbox(Path(tempfile.mkdtemp(prefix="aud_c2_"))))
     ck("control-again problems", prob_c2, [])
-    ck("control-again blocking 数", len(ov_c2["blocking"]), 3)
+    ck("control-again 零阻塞", len(ov_c2["blocking"]), 0)
+    ck("control-again 达成 = True", ov_c2["objective_achieved"], True)
+    ck("control-again 三列 κ 那格都是 pass",
+       sorted(x["status"] for x in items_c2 if x["id"].endswith(":人工抽检 kappa>=0.80")),
+       ["pass"] * 3)
 
     print("[N21] κ 命名三处实现（抽检 / 计算器 / 审计）必须逐字相等，且**同一仪器两臂不许同名**："
           "命名一分叉，计算器就找不到凭证 -> 失败关闭；同名则第二臂覆盖第一臂")

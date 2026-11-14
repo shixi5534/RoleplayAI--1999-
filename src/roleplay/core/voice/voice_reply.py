@@ -132,12 +132,41 @@ class VoiceReplyService:
         self._enabled[session_id] = bool(on)
 
     def get_lang(self, session_id: str) -> str:
-        return self._lang.get(session_id) or getattr(
-            self.settings, "qq_voice_lang", "zh"
-        )
+        """当前配音语言（中配 / 英配）。
+
+        收窄到**原声库里真有素材**的语言，而不是合成语言白名单
+        （`voice_languages_allowed`）：后者管的是 TTS 合成只出英文，
+        跟"能不能听中文原声"是两件事。早先共用同一个开关，结果
+        桌面宠物和 QQ 的中英配音切换被一起关掉了。
+        """
+        want = self._lang.get(session_id) or getattr(self.settings, "qq_voice_lang", "zh")
+        want = (want or "").strip().lower()
+        available = self._available_langs()
+        if not available:
+            return want or "en"
+        return want if want in available else available[0]
+
+    def available_langs(self) -> list[str]:
+        """原声库里实际存在的配音语言（公开接口，供 !lang 指令如实回答）。"""
+        return self._available_langs()
+
+    def _available_langs(self) -> list[str]:
+        """原声库里实际存在的配音语言（按 manifest 里的 langs 顺序）。"""
+        store = self._get_store()
+        if store is None:
+            return []
+        seen: list[str] = []
+        for entry in store.clips.values():
+            if entry.lang and entry.lang not in seen:
+                seen.append(entry.lang)
+        return seen
 
     def set_lang(self, session_id: str, lang: str) -> None:
-        self._lang[session_id] = "en" if lang == "en" else "zh"
+        want = (lang or "").strip().lower()
+        available = self._available_langs()
+        if available and want not in available:
+            want = available[0]
+        self._lang[session_id] = want
 
     def clear_session(self, session_id: str) -> None:
         """!clear 时随会话记忆一并清空（回到全局默认）。"""

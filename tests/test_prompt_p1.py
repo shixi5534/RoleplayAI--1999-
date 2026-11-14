@@ -504,10 +504,13 @@ def test_character_card_p1_fields(path):
     raw = json.loads(path.read_text(encoding="utf-8"))
     card = CharacterCard.model_validate(raw)
 
-    # P1-2：行为规则与风格指令都定义了 *动作* /（内心独白）格式
-    assert "*…*" in card.behavior_rules or "*..." in card.behavior_rules
-    assert "（…）" in card.behavior_rules or "(...)" in card.behavior_rules
-    assert "（…）" in card.post_history_instructions or "(...)" in card.post_history_instructions
+    # P1-2：*动作* /（内心独白）格式必须在卡里被明确写死。
+    # 2026-10 改卡（图RAG切换与提示词改造计划 §4.2）把「输出格式」整段收到
+    # post_history_instructions（那一块专管「怎么说」，优先级也更高），
+    # behavior_rules 不再重复一遍 —— 故按两处并集判定，不强制重复。
+    format_spec = f"{card.behavior_rules}\n{card.post_history_instructions}"
+    assert "*…*" in format_spec or "*..." in format_spec
+    assert "（…）" in format_spec or "(...)" in format_spec
     assert "不写对方的动作" in card.post_history_instructions
 
     # P1-3：情感层次五要素齐全

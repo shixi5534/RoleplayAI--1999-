@@ -31,7 +31,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 CHROME = r"C:/Users/Lenovo/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe"
-URL = "http://127.0.0.1:18080/pet.html"
+# 默认指向独立静态服务器；也可传主程序地址（它同样挂载了 frontend/）：
+#   python tests/e2e_pet_voice.py http://127.0.0.1:8777/pet.html
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18080/pet.html"
 
 
 def main() -> int:

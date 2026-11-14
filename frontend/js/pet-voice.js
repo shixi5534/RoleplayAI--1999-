@@ -23,7 +23,10 @@
  *   - init() / ready()
  *   - playForSlot(slot, opts) / playClip(id, slot, opts) / stop()
  *   - getState() / canPlay(slot, opts) / justPlayed(withinMs)
- *   - setLang('zh'|'en') / getLang() / toggleLang()
+ *   - setLang('zh'|'en') / getLang() / toggleLang() / getAllowedLangs()
+ *     （可切换语言 = 原声库实际有配音的那些，见 manifest.langs 与后端
+ *      capabilities.clip_languages；这与 TTS 合成语言白名单是两回事，
+ *      合成只出英文不影响这里听中配原声）
  *   - setMuted(bool) / toggleMuted() / isMuted()
  *
  * 事件契约（detail 结构与 v3 完全兼容）：
@@ -44,6 +47,13 @@
   const MANIFEST_URL = "./assets/voice/wu_ming_zhe/manifest.json";
   const LS_MUTE_KEY = "rp_pet_voice_muted";
   const LS_LANG_KEY = "rp_pet_voice_lang";
+  // 可切换的配音语言 = **原声库里真有素材**的那些，来自后端 /voice/capabilities
+  // 的 clip_languages 字段（不是 languages——那个是 TTS 合成语言白名单）。
+  // 两者必须分开：合成只出英文，不代表用户不能听中文原声。
+  // 早先共用一个字段，把这里的中/EN 切换一并关掉了。
+  // 常量只是请求失败时的兜底，必须与 manifest 实际情况一致（中英双配音）。
+  const LANGS_FALLBACK = ["zh", "en"];
+  const CAPS_URL = "./voice/capabilities";
 
   // ── 交互参数（取值依据：docs/voice-desktop/voice/调研-点击触发语音交互规范.md §3.2/§7
   //    推导链，调整前先读该文档；实现落地值为下方常量） ──
@@ -73,7 +83,8 @@
 
   // ── 模块状态 ──
   let manifest = null;
-  let lang = "zh";
+  let lang = LANGS_FALLBACK[0];
+  let allowedLangs = LANGS_FALLBACK.slice();
   let muted = false;
   let ttsHooked = false;
 
@@ -98,7 +109,7 @@
   try {
     muted = localStorage.getItem(LS_MUTE_KEY) === "1";
     const saved = localStorage.getItem(LS_LANG_KEY);
-    if (saved === "zh" || saved === "en") lang = saved;
+    if (saved) lang = saved;
   } catch (_) { /* 隐私模式等场景忽略 */ }
 
   function log(...args) {
@@ -164,14 +175,39 @@
   }
 
   // ───────────────────────── 初始化 ─────────────────────────
+  /** 拉取"原声可切换的语言"并夹住当前 lang。失败时保留兜底值。 */
+  function loadAllowedLangs() {
+    return fetch(CAPS_URL, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((c) => {
+        // clip_languages = 原声库实际有配音的语言（合成白名单是 c.languages，
+        // 那个只约束 TTS，不能拿来卡这里的切换）。
+        const list = Array.isArray(c && c.clip_languages) ? c.clip_languages : null;
+        if (list && list.length) allowedLangs = list.slice();
+      })
+      .catch(() => { /* 后端不可达：沿用兜底，宠物语音仍能播 */ })
+      .then(() => {
+        // 存过的语言可能已经不在集合里 → 夹到第一个
+        if (allowedLangs.indexOf(lang) < 0) lang = allowedLangs[0];
+      });
+  }
+
   function init() {
     if (manifest) return Promise.resolve(manifest);
-    return fetch(MANIFEST_URL, { cache: "no-store" })
+    return loadAllowedLangs()
+      .then(() => fetch(MANIFEST_URL, { cache: "no-store" }))
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((m) => {
         manifest = m;
-        if (m.langs && m.langs.indexOf(lang) < 0) lang = m.langs[0];
-        log("manifest loaded:", manifest.clips.length, "clips, lang=", lang);
+        // manifest 声明了 langs（中英双配音）→ 以它为准；后端 clip_languages
+        // 只用来确认"磁盘上真有这些素材"，不再拿合成白名单砍掉中文。
+        const inManifest = (m.langs && m.langs.length) ? m.langs : allowedLangs;
+        const usable = allowedLangs.filter((v) => inManifest.indexOf(v) >= 0);
+        const merged = (m.langs && m.langs.length) ? m.langs.slice() : usable;
+        if (merged.length) allowedLangs = merged;
+        if (allowedLangs.indexOf(lang) < 0) lang = allowedLangs[0];
+        log("manifest loaded:", manifest.clips.length, "clips, lang=", lang,
+            "allowed=", allowedLangs);
         bindIntents();
         if (!ttsHooked) {
           ttsHooked = true;
@@ -410,7 +446,9 @@
 
   // ───────────────────────── 配音语言 ─────────────────────────
   function setLang(v) {
-    if (v !== "zh" && v !== "en") return lang;
+    // 只接受启用集合里的语言：面板关掉中文之后，旧 UI（字幕徽章）仍可能传 "zh"，
+    // 静默忽略比"切过去但没声音"更容易排查。
+    if (allowedLangs.indexOf(v) < 0) return lang;
     const changed = v !== lang;
     lang = v;
     try { localStorage.setItem(LS_LANG_KEY, lang); } catch (_) {}
@@ -429,7 +467,13 @@
     return lang;
   }
   function getLang() { return lang; }
-  function toggleLang() { return setLang(lang === "zh" ? "en" : "zh"); }
+  function getAllowedLangs() { return allowedLangs.slice(); }
+  function toggleLang() {
+    // 只有一种语言时无可切换——返回当前值，调用方据此隐藏切换按钮。
+    if (allowedLangs.length < 2) return lang;
+    const idx = allowedLangs.indexOf(lang);
+    return setLang(allowedLangs[(idx + 1) % allowedLangs.length]);
+  }
 
   // ───────────────────────── 意图绑定 ─────────────────────────
   function bindIntents() {
@@ -465,7 +509,7 @@
   window.RoleplayPetVoice = {
     init, ready, playForSlot, playClip, stop,
     getState, canPlay, justPlayed,
-    setLang, getLang, toggleLang,
+    setLang, getLang, toggleLang, getAllowedLangs,
     setMuted, toggleMuted, isMuted,
   };
 

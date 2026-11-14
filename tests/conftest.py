@@ -35,12 +35,31 @@ os.environ["ROLEPLAY_PROFILE_SYNONYM_THRESHOLD"] = "0.85"
 os.environ["ROLEPLAY_PROFILE_REMINDER_DAYS"] = "3"
 os.environ["ROLEPLAY_PROFILE_NAMESPACE"] = "profile"
 
+# 检索层功能开关：钉死为「代码默认值（全关）」，理由与上面 LLM 端点完全相同 ——
+# 这些开关平时写在开发机 .env 里用于联调（例如本机把 graph_enabled /
+# compendium_enabled 打开做四路对照），若不钉死，测试结果会随本机 .env 漂移：
+# test_rag_graphrag_audit::test_lore_graph_search_is_wired_into_runtime 断言
+# 「默认必须关闭（零回归）」，一旦 .env 打开图谱就会假失败。
+# 需要验证「打开后」的行为请用显式参数构造，不要依赖环境变量。
+os.environ["ROLEPLAY_PLOT_GRAPH_ENABLED"] = "false"
+os.environ["ROLEPLAY_GRAPH_ENABLED"] = "false"
+os.environ["ROLEPLAY_COMPENDIUM_ENABLED"] = "false"
+
 # 持久化目录指向临时目录：避免加载/污染真实 ./data（尤其 smoke 测试遗留数据），
 # 同时让每次 app 构建只需种子一个人设，显著提速并保持用例隔离。
 _TMP = Path(tempfile.mkdtemp(prefix="roleplay_test_"))
 os.environ["ROLEPLAY_KNOWLEDGE_DIR"] = str(_TMP / "knowledge")
 os.environ["ROLEPLAY_CHARACTERS_DIR"] = str(_TMP / "characters")
 os.environ["ROLEPLAY_SESSION_MEMORY_DIR"] = str(_TMP / "sessions")
+# 声音中心数据（档案/参考音频/绑定/合成缓存）同样指向临时目录：
+# 否则测试会上传参考音频到真实 data/voice，把用户声纹和缓存留在仓库里。
+os.environ["ROLEPLAY_VOICE_DATA_DIR"] = str(_TMP / "voice")
+# 声音引擎钉死为默认值（edge + 空地址）。本机 .env 已经指向真实的 Audio8
+# 服务（127.0.0.1:9880），不钉死的话 Settings() 会连上去真做 GPU 推理：
+# 测试要么跑几十秒，要么因为服务没开而 503，结果随机器状态漂移。
+# 需要验 Audio8 的用例请显式构造 Settings(...) 或在用例内 override。
+os.environ["ROLEPLAY_VOICE_ENGINE"] = "edge"
+os.environ["ROLEPLAY_VOICE_AUDIO8_BASE_URL"] = ""
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))

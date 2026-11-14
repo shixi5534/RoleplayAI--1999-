@@ -21,6 +21,7 @@ from .vector_store import KnowledgeBase
 from .web_search import build_web_search
 from .memory_tier import LongTermMemory
 from .character_store import CharacterStore
+from .compendium_adapter import CompendiumRegistry
 from .profile import UserProfile
 from .plot_graph import PlotGraphRegistry
 from .graph_ppr import parse_exempt_sources
@@ -36,6 +37,7 @@ class KnowledgeServices:
     user_profile: UserProfile | None = None
     plot_graph: PlotGraphRegistry | None = None
     graph_registry: GraphSearchRegistry | None = None
+    compendium: CompendiumRegistry | None = None
 
     async def aclose(self) -> None:
         """释放嵌入器等长生命周期资源（应用 shutdown 时调用）。"""
@@ -83,11 +85,26 @@ def build_services(settings: Settings | None = None) -> KnowledgeServices:
         except Exception as exc:  # noqa: BLE001 —— 剧情层永不拖垮主链路
             logging.getLogger(__name__).warning("剧情图谱注册表装配失败：%s", exc)
     graph_registry: GraphSearchRegistry | None = None
+    compendium: CompendiumRegistry | None = None
     if getattr(s, "graph_enabled", False):
         try:
             graph_registry = build_graph_registry(s, kb)
         except Exception as exc:  # noqa: BLE001 —— 图谱层永不拖垮主链路
             logging.getLogger(__name__).warning("lore 图谱注册表装配失败：%s", exc)
+    # 图 RAG（compendium_rag 剧本原文层）：只在 compendium_enabled 打开时装配。
+    # 注册表本身**懒加载**（首次 get() 才读 11.5MB 图谱 + 3,695 块 + 两个 npz），
+    # 因此这里构造失败几乎只可能来自参数错误；真正的 IO 失败在 get() 内吞掉。
+    if getattr(s, "compendium_enabled", False):
+        try:
+            compendium = CompendiumRegistry(
+                s.compendium_dir,
+                max_chunks=s.compendium_max_chunks,
+                role_weight=s.compendium_role_weight,
+                graph_max_edges=s.compendium_graph_max_edges,
+                rerank_pool=s.compendium_rerank_pool,
+            )
+        except Exception as exc:  # noqa: BLE001 —— 图 RAG 层永不拖垮主链路
+            logging.getLogger(__name__).warning("图 RAG 注册表装配失败：%s", exc)
     return KnowledgeServices(
         knowledge_base=kb,
         character_store=character_store,
@@ -96,6 +113,7 @@ def build_services(settings: Settings | None = None) -> KnowledgeServices:
         user_profile=profile,
         plot_graph=plot_graph,
         graph_registry=graph_registry,
+        compendium=compendium,
     )
 
 
