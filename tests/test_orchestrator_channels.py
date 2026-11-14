@@ -39,6 +39,7 @@ from roleplay.core.knowledge.registry import ChannelRegistry
 from roleplay.core.llm.mock import MockLLMProvider
 from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.rag.memory import InMemoryVectorStore
+from roleplay.core.types import RetrievalContext as RetrievalContextForTest
 from roleplay.core.types import RetrievedChunk
 from roleplay.models.chat import ChatRequest
 
@@ -279,6 +280,65 @@ def test_default_channels_keep_scores_and_metadata_per_bucket():
     assert buckets[4][0].metadata.get("via") == "cmprag"
 
 
+def test_lore_bucket_reordering_does_not_change_rendered_prompt():
+    """注册表会按分数**全局**重排块，lore 桶的原始次序因此可能与改造前不同
+    （长期记忆块分数高时会被提到 lore 资料前面）。这里验证**渲染结果仍然逐字节相同**：
+
+        `persona_prompt._filter_chunks` 在分组相对门之后会对合并结果
+        `sort(key=score, reverse=True)`，所以提示词里的资料次序只由分数决定，
+        与传入次序无关。也就是说"桶内原始次序变了"不构成回归，真正要守的是
+        提示词字节。
+
+    把这个已验证的事实写成测试，是为了防止后人"为了对齐原始次序"去改动
+    注册表或编排器——那才是真正的越界（注册表重排是波次 2 的既定语义）。
+    """
+    from roleplay.core.knowledge.channels.lore_vector import LoreVectorChannel
+    from roleplay.core.knowledge.registry import ChannelRegistry
+    from roleplay.core.persona_prompt import build_rag_context
+
+    class _Store:
+        async def asearch(self, query, top_k=3, namespaces=None, hybrid=False,
+                          hybrid_alpha=0.45, candidate_mult=30):
+            return [
+                RetrievedChunk(text="lore-A", score=0.60,
+                               metadata={"namespace": "lore_x"}),
+                RetrievedChunk(text="lore-B", score=0.40,
+                               metadata={"namespace": "lore_x"}),
+            ]
+
+    class _Mem:
+        async def retrieve(self, query, top_k=3, character_id=None):
+            return [
+                RetrievedChunk(text="mem-C", score=0.90,
+                               metadata={"namespace": "events:x", "ts": 1.0}),
+                RetrievedChunk(text="mem-D", score=0.60,
+                               metadata={"namespace": "events:x", "ts": 1.0}),
+            ]
+
+    card = type("C", (), {"knowledge_scope": ["lore_x", "events"], "entity_aliases": {}})()
+    reg = ChannelRegistry(default_enabled=["lore_vector"])
+    reg.register(LoreVectorChannel(_Store(), memory_tier=_Mem()))
+    res = _run(reg.retrieve(
+        RetrievalContextForTest(query="q", character_id="x",
+                                enabled_channels=("lore_vector",), max_chunks=3,
+                                character_card=card)
+    ))
+    legacy = [
+        RetrievedChunk(text="lore-A", score=0.60, metadata={"namespace": "lore_x"}),
+        RetrievedChunk(text="lore-B", score=0.40, metadata={"namespace": "lore_x"}),
+        RetrievedChunk(text="mem-C", score=0.90,
+                       metadata={"namespace": "events:x", "ts": 1.0}),
+        RetrievedChunk(text="mem-D", score=0.60,
+                       metadata={"namespace": "events:x", "ts": 1.0}),
+    ]
+    assert [c.text for c in legacy] != [c.text for c in res.chunks], (
+        "本用例的前提是注册表确实重排了（否则这条测试没在守任何东西）"
+    )
+    assert build_rag_context(list(res.chunks)) == build_rag_context(legacy), (
+        "重排后渲染出的资料块必须与改造前逐字节一致"
+    )
+
+
 # ══════════════════════ b) 关掉 plot_graph ══════════════════════
 
 
@@ -493,3 +553,37 @@ def test_legacy_path_without_registry_still_retrieves():
     buckets = _gather(_legacy_orch(lore, plot, graph, cmprag))
     assert _texts(buckets[0]) == ["lore-甲：无名者害怕打雷。", "lore-乙：她住在旧城区。"]
     assert len(buckets[2]) == 2 and len(buckets[3]) == 1 and len(buckets[4]) == 2
+
+
+# ══════════════════════ 最强断言：提示词逐字节一致 ══════════════════════
+
+
+def _full_prompt(orch: ChatOrchestrator) -> str:
+    """跑一遍 `_prepare` 并拼出**完整**提示词（含分层模式的 system_blocks + user_prefix）。
+
+    只比 `system_prompt` 会漏掉大部分上下文块：P1-1 分层模式下 context_blocks 都在
+    `layers` 里，system_prompt 只留核心人设。不拼上的话，"两块内容不同"会假通过。
+    """
+    req = ChatRequest(session_id="s", message="打雷了怎么办", character_id="x")
+    system_prompt, _emotion, _cid, layers = _run(orch._prepare_full(req))
+    if layers is None:
+        return system_prompt
+    return "\n<<BLOCK>>\n".join(list(layers.system_blocks) + [layers.user_prefix or ""])
+
+
+def test_full_prompt_is_byte_identical_between_legacy_and_registry_paths():
+    """默认 4 通道下，两条路径产出的**完整提示词逐字节相同**。
+
+    这是本任务最终要守的东西：不是"桶里有块"，而是"模型看到的字符串没变"。
+    提示词字节一变，角色说话方式就会变，而功能测试（回复非空、状态码 200）
+    完全看不出来——只有这条断言能拦住。
+    """
+    lore, plot, graph, cmprag = _fixtures()
+    legacy_prompt = _full_prompt(_legacy_orch(lore, plot, graph, cmprag))
+    reg = _build_registry(lore, plot, graph, cmprag)
+    new_prompt = _full_prompt(_registry_orch(reg, lore, plot, graph, cmprag))
+
+    # 先确认基准非空（否则"两边都空"会假通过）
+    assert "lore-甲" in legacy_prompt
+    assert "plot-甲" in legacy_prompt
+    assert legacy_prompt == new_prompt, "改造后提示词与改造前不一致（分桶语义被破坏）"
