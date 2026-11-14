@@ -41,6 +41,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -350,3 +351,84 @@ def test_callables_are_callable_and_non_name_clashing(name):
     """两模块的可调用导出必须都是函数（防止某侧改成常量别名而静默失效）。"""
     assert callable(getattr(kls_vocab, name))
     assert callable(getattr(crag_vocab, name))
+
+
+# ══════════════════════ 四、vendor 元数据自洽 ══════════════════════
+
+# 为什么保留"两份副本"而不是合并成一份（本文件存在的架构前提）
+# ------------------------------------------------------------------
+# 曾试图把两份合为单一真源，三条路都实测不可行，故按 D1 裁决维持
+# "vendor 副本 + 本文件强制等价"：
+#
+# 1. 真源放 ``roleplay.core.shared``、compendium 侧 re-export →
+#    被 ``tests/compendium_rag/test_independence.py::test_no_roleplay_imports``
+#    硬性阻断：它会 AST 扫描 ``src/compendium_rag/**/*.py``，断言零
+#    ``roleplay.*`` 导入。compendium 的独立性是用户明确要求、且已有测试守护。
+# 2. 真源放 compendium、roleplay 侧 re-export →
+#    实测 app 启动从 ~1300ms 涨到 ~1400ms（+11%），并把 numpy 与 12 个
+#    compendium 子模块拉进每次启动与每个测试会话；为了一个只用 ``re``
+#    的词表引入整条 RAG 栈，方向也不对（域反向依赖重型库）。
+# 3. 任一侧改成 ``from ... import *`` shim →
+#    ``scripts/compendium_rag_vocab_drift.py`` 靠 AST 静态求值取常量，
+#    shim 之后取不到，直接判 UNREADABLE（退出码 2），现有工具失效。
+#
+# 所以这里的定位是：**把"要记得两边一起改"从人的记忆换成测试的失败**。
+# 改词表只改一处也可以（谁改都行），但另一处没跟上就会红。
+#
+# 改词表时的正确流程（照此执行不会踩坑）：
+#   1. 改 roleplay/core/knowledge/relation_vocab.py（上游）
+#   2. 把同一改动复制到 compendium_rag/relation_vocab.py（保持逐字节相同）
+#   3. 更新 relation_vocab.vendor.json 的两个 sha256 与 vendored_at
+#   4. 跑本文件，按失败提示把 GOLDEN_DIGEST 改成新值
+# 只做第 1 步就提交的话，会在三个层面同时报错（导出不等 / digest 不符 /
+# 清单 sha256 过期），定位很直接。也可跑 scripts/compendium_rag_vocab_drift.py
+# 独立复核（只读报告，不自动改）。
+
+VENDOR_MANIFEST = (
+    Path(__file__).resolve().parents[1]
+    / "src" / "compendium_rag" / "relation_vocab.vendor.json"
+)
+
+
+def test_vendor_manifest_records_the_actual_file_digests():
+    """``relation_vocab.vendor.json`` 里记的 sha256 必须与**两个真实文件**一致。
+
+    这是防"元数据过期"：D1 裁决把 ``byte_identical: true`` 与双向 sha256
+    写进了清单，但清单本身没有守护——改了词表却忘了更新清单，清单就会
+    继续声称"两边一致"，而它恰恰是后人判断"要不要同步"的依据。
+    """
+    import hashlib
+
+    manifest = json.loads(VENDOR_MANIFEST.read_text(encoding="utf-8"))
+    assert manifest["byte_identical"] is True
+
+    def _sha256(path) -> str:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    actual_source = _sha256(kls_vocab.__file__)
+    actual_vendored = _sha256(crag_vocab.__file__)
+
+    assert actual_source == actual_vendored, (
+        "两份词表已不再逐字节相同 —— 请按 D1 重新同步 vendor 副本并更新清单"
+        f"（knowledge={actual_source[:16]} compendium={actual_vendored[:16]}）"
+    )
+    assert manifest["sha256_source"] == actual_source, \
+        "清单里的 sha256_source 已过期（上游词表改过但清单没更新）"
+    assert manifest["sha256_vendored"] == actual_vendored, \
+        "清单里的 sha256_vendored 已过期（vendor 副本改过但清单没更新）"
+
+
+def test_vendor_manifest_declares_the_independence_reason():
+    """清单必须写明"为什么是副本而不是引用"。
+
+    没有这句，下一个人看到两份一样的文件只会当成冗余，随手删掉一份，
+    然后撞上独立性测试——再花半天搞懂缘由。理由要落在文件里，不能只在人脑里。
+    """
+    manifest = json.loads(VENDOR_MANIFEST.read_text(encoding="utf-8"))
+    reason = manifest.get("reason", "")
+    assert "独立性" in reason or "vendor" in reason, \
+        f"清单缺少独立性理由说明：{reason!r}"
+    # 必须记录来源与锚点，否则无从判断副本对应哪一版上游
+    assert manifest.get("source")
+    assert manifest.get("source_commit")
+
