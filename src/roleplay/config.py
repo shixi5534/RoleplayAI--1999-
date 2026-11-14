@@ -9,7 +9,7 @@
 """
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -636,6 +636,86 @@ class Settings(BaseSettings):
     qq_voice_group_enabled: bool = False  # 群聊是否允许自动出声（防扰群，默认关）
     qq_voice_tts_voice_en: str = "en-US-AriaNeural"  # 英文 TTS 音色（P1 兜底链路用，P0 预留）
 
+    # ══════════ 配置域视图（命名空间层，见 core/settings/README.md）══════════
+    # 为什么加这一层而**不**把 Settings 拆成 7 个 pydantic 模型：
+    #   `roleplay.config` 的 fan-in 实测 25 个模块，另有 72 个脚本 import 它；
+    #   而 218 个字段里 162 个只有 1 个模块读（名义全局、实质域私有）。
+    #   拆模型 = 25 模块 + 72 脚本同时改，收益只是"看起来干净"——风险收益比反了。
+    #
+    # 所以这里是**纯加法**：env 仍只由本类解析一次（唯一加载面、唯一校验面），
+    # 下面 7 个属性只是把同一份值按域切成只读视图，**不复制、不缓存、不二次校验**。
+    # 因此 `settings.voice.voice_engine` 与 `settings.voice_engine` 永远等价，
+    # 各域可以一个一个文件地迁过去，迁一半停下也不会出现两套真相。
+    #
+    # 字段名、默认值、约束与**原注释全部逐字搬运**（core/settings/ 下）：
+    # 那些实测数据（"300 题 53.7%"）是项目最贵的资产，搬运时不改一个字。
+    #
+    # 每个属性内部延迟 import：本模块必须能被单独 import（72 个脚本最早就是
+    # `from roleplay.config import get_settings`），不能在模块级拉起 core.settings。
+    # 顺带好处：不碰域视图的调用路径连 core.settings 的 import 都不发生。
+
+    @property
+    def app(self) -> "AppSettings":
+        """进程级开关 + 跨域共享的 LLM 端点身份。"""
+        from roleplay.core.settings import AppSettings
+
+        return AppSettings.from_settings(self)
+
+    @property
+    def llm(self) -> "LLMSettings":
+        """采样与生成参数（本地档 / 云端档）。端点身份不在这里，在 .app。"""
+        from roleplay.core.settings import LLMSettings
+
+        return LLMSettings.from_settings(self)
+
+    @property
+    def retrieval(self) -> "RetrievalSettings":
+        """检索与知识库：rag / plot / graph / compendium / web / embed / 导入边界。"""
+        from roleplay.core.settings import RetrievalSettings
+
+        return RetrievalSettings.from_settings(self)
+
+    @property
+    def memory(self) -> "MemorySettings":
+        """记忆与用户画像的生命周期参数。"""
+        from roleplay.core.settings import MemorySettings
+
+        return MemorySettings.from_settings(self)
+
+    @property
+    def conversation(self) -> "ConversationSettings":
+        """一次对话「长什么样」：情感/Live2D、复读抑制、精炼、摘要、提示词来源。"""
+        from roleplay.core.settings import ConversationSettings
+
+        return ConversationSettings.from_settings(self)
+
+    @property
+    def voice(self) -> "VoiceSettings":
+        """语音域：STT / Edge-TTS / Audio8 / 声音中心 / QQ 语音回复。"""
+        from roleplay.core.settings import VoiceSettings
+
+        return VoiceSettings.from_settings(self)
+
+    @property
+    def channel(self) -> "ChannelSettings":
+        """外部渠道（QQ / OneBot v11）连接与准入。"""
+        from roleplay.core.settings import ChannelSettings
+
+        return ChannelSettings.from_settings(self)
+
+
+if TYPE_CHECKING:  # pragma: no cover
+    # 只为上面 7 个属性的返回类型标注。运行期不 import，故不构成
+    # config（最底层）→ core.settings 的静态依赖边。
+    from roleplay.core.settings import (
+        AppSettings,
+        ChannelSettings,
+        ConversationSettings,
+        LLMSettings,
+        MemorySettings,
+        RetrievalSettings,
+        VoiceSettings,
+    )
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
