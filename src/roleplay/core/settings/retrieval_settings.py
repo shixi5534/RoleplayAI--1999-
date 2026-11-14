@@ -323,6 +323,19 @@ class RetrievalSettings(SettingsView):
     # 故条数与预算各自独立：3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
     compendium_max_chunks: int = setting_field(3, ge=0, le=20)
     compendium_context_max_chars: int = setting_field(2800, ge=0, le=20000)
+    # ---- 知识通道调度（各通道的统一超时预算）----
+    # 为什么需要：通道超时原先硬编码在 channels/base.py（10.0s），不可配。
+    # 实测冷启动延迟差异极大——compendium 首轮 3.16s（读 11.5MB 图 + npz）、
+    # plot_graph 首次 1.16s（热后 0.00s）、lore_vector 0.40s。
+    # 10s 对 compendium 偏紧（弱机上会误判超时导致剧情块整轮缺失），
+    # 对 lore_vector 又过宽（真卡住时要等 10s 才降级）。
+    # 设 0 = 不设超时（只用于离线评测，线上不要这么配）。
+    kb_channel_timeout: float = setting_field(12.0, ge=0.0, le=120.0)
+    # 启动时是否预热 compendium 通道。
+    # 为什么默认开：它的 3.16s 冷启动会落在**用户第一句话**上——首轮对话
+    # 因剧情块缺失而质量下降，且用户会感到明显卡顿。预热把它挪到启动期
+    # （启动本来就要几十秒加载其他资源），代价是启动慢约 3s。
+    kb_compendium_warmup: bool = setting_field(True)
     # 角色种子降权：mode=role 单独使用时分数同构（全部候选同分）实测不可用，
     # 故必须与查询种子混合（mode=both）；0.3 为 _probe_rerank.py 扫出的最优档。
     compendium_role_weight: float = setting_field(0.3, ge=0.0, le=1.0)

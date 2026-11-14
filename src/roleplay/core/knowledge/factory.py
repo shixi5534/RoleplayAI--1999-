@@ -18,6 +18,8 @@ vector_store / plot_graph / graph_search / compendium_adapter / web_search，
 from __future__ import annotations
 
 import logging
+
+logger = logging.getLogger(__name__)
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -212,15 +214,49 @@ def build_channel_registry(
     )
     # 注册顺序 = 前端下拉顺序 = trace 顺序。刻意把 lore_vector 放第一位：
     # 它是唯一"永远可用"的通道，其它三条依赖离线构建产物。
-    reg.register(LoreVectorChannel(kb, memory_tier=memory_tier, retrieval=retrieval))
-    reg.register(PlotGraphChannel(plot_graph, retrieval=retrieval))
-    reg.register(LoreGraphChannel(graph_registry, retrieval=retrieval))
-    reg.register(CompendiumChannel(compendium, retrieval=retrieval))
-    reg.register(WebChannel(kb, web_search, retrieval=retrieval))
+    # 统一超时预算来自配置（默认 12s）。原先硬编码在各通道基类里 10.0s，
+    # 实测 compendium 冷启动 3.16s 在弱机上会逼近 10s 而被误判超时。
+    t = float(getattr(s, "kb_channel_timeout", 12.0))
+    reg.register(LoreVectorChannel(kb, retrieval=retrieval, timeout=t))
+    reg.register(PlotGraphChannel(plot_graph, retrieval=retrieval, timeout=t))
+    reg.register(LoreGraphChannel(graph_registry, retrieval=retrieval, timeout=t))
+    reg.register(CompendiumChannel(compendium, retrieval=retrieval, timeout=t))
+    reg.register(WebChannel(kb, web_search, retrieval=retrieval, timeout=t))
     # 种子必须在**全部通道注册完之后**算：_seed_enabled 要看 available()，
     # 而 available() 依赖适配器持有的 registry 是否装配成功。
     reg.apply_default_if_unset(_seed_enabled(reg))
+    if getattr(s, "kb_compendium_warmup", True):
+        _warmup_compendium(compendium)
     return reg
+
+
+def _warmup_compendium(compendium) -> None:
+    """启动期预热 compendium 通道（读 11.5MB 图 + 两个 npz）。
+
+    为什么值得做：实测冷启动 3.16s（热后 0.00s）。不预热的话这 3 秒会落在
+    **用户第一句话**上——首轮对话因剧情块缺失而质量下降，用户还会感到明显卡顿，
+    而且表现为「有时候慢有时候不慢」，极难归因。
+
+    为什么放在这里而不是 lifespan：本函数在 build_services 内被调，而 build_services
+    由 lifespan 调用——等价于启动期，且改动面最小（不用动 main.py）。
+
+    为什么失败只告警：预热是优化不是功能。compendium 数据缺失/损坏时，
+    通道本身的 available()/降级路径会正确处理，预热不该让应用起不来。
+    """
+    if compendium is None:
+        return
+    import time
+
+    t0 = time.perf_counter()
+    try:
+        # get() 是懒加载入口；触发一次即完成加载。
+        # 传空角色 id 只做「数据文件加载」这部分，不跑检索。
+        getter = getattr(compendium, "get", None)
+        if callable(getter):
+            getter()
+        logger.info("compendium 通道预热完成：%.2fs", time.perf_counter() - t0)
+    except Exception as exc:  # noqa: BLE001 —— 预热永不阻断启动
+        logger.warning("compendium 预热失败（不影响功能，首轮会懒加载）：%s", exc)
 
 
 def _build_plot_embedder(s: Settings):

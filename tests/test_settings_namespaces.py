@@ -57,6 +57,9 @@ _EXPLICIT = {
     "ollama_base_url": "llm",        # 嵌入/推理共用，但语义是"LLM 端点地址族"
     # 归 retrieval：语义都是"检索/语料/索引"，哪怕字段名不含上述前缀
     "chunk_size": "retrieval", "top_k": "retrieval",
+    # 知识通道调度：kb_ 前缀不在既定命名规则里，显式登记
+    "kb_channel_timeout": "retrieval",
+    "kb_compendium_warmup": "retrieval",
     "embedder": "retrieval", "embed_model": "retrieval", "embed_dim": "retrieval",
     "knowledge_dir": "retrieval", "characters_dir": "retrieval",
     "chroma_persist_dir": "retrieval",
@@ -119,7 +122,10 @@ ALL_DEAD = SCRIPT_ONLY_DEAD | TRULY_DEAD
 #:   220  2026-11-14 语音域补口：+voice_queue_max_depth / +voice_segment_by_sentence
 #:        —— 这两个开关原先只在 core/voice/settings.py 里 getattr 读、Settings 无字段，
 #:        导致改 .env 完全无效（恒返回 8 / False）。补字段是修 bug，不是扩配置面。
-EXPECTED_FIELD_COUNT = 220
+#:   222  2026-11-14 通道调度：+kb_channel_timeout / +kb_compendium_warmup
+#:        —— 通道超时原先硬编码 10.0s 不可配，实测 compendium 冷启动 3.16s 会被误判超时；
+#:        预热开关把 3.16s 挪到启动期（实测降到 49ms）。两者都属检索域配置。
+EXPECTED_FIELD_COUNT = 222
 
 
 @pytest.fixture(scope="module")
