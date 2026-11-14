@@ -46,7 +46,9 @@ from ..core.knowledge.ingest import ingest_web
 from ..core.knowledge.web_search import WebSearchPort
 from .deps import (
     get_channel_registry_dep,
+    get_graph_registry_dep,
     get_knowledge_base_dep,
+    get_plot_graph_dep,
     get_settings_dep,
     get_web_search_dep,
 )
@@ -219,21 +221,29 @@ async def stats(
 # ────────────────────── 剧情图谱（PlotGraph，独立于 lore 向量 RAG） ──────────────────────
 
 
-def _plot_registry(settings):
-    """按当前配置构建剧情图谱注册表（只读自己的两个文件，不触碰知识库）。"""
-    from ..core.knowledge.factory import build_plot_registry
-
-    return build_plot_registry(settings)
-
 
 @router.get("/plot-graph/stats")
 async def plot_graph_stats(
     character_id: str | None = Query(None),
+    reg=Depends(get_plot_graph_dep),
     settings=Depends(get_settings_dep),
     _: None = Depends(rate_limit),
 ):
-    """剧情语料 / 剧情图谱统计（未构建时返回 exists=False，不报错）。"""
-    reg = _plot_registry(settings)
+    """剧情语料 / 剧情图谱统计（未构建时返回 exists=False，不报错）。
+
+    `reg` 走 deps 单例：现场 build 会每次重读 9.7MB 图谱（约 1.2s），
+    面板轮询时会把 CPU 打满。
+
+    注意 `reg` 可能为 None：`plot_graph_enabled=false` 时工厂不装配剧情层。
+    此时如实返回 exists=False，而不是让 /stats 500 —— 面板要在关闭状态下
+    也能打开并显示原因。
+    """
+    if reg is None:
+        return {
+            "exists": False,
+            "enabled": bool(getattr(settings, "plot_graph_enabled", False)),
+            "note": "剧情图谱未启用（ROLEPLAY_PLOT_GRAPH_ENABLED=false）",
+        }
     info = await asyncio.to_thread(reg.peek, character_id)
     info["enabled"] = bool(getattr(settings, "plot_graph_enabled", False))
     return info
@@ -310,22 +320,24 @@ async def update_channels(
 # ────────────────────── lore 知识图谱（GraphRAG 第三路检索） ──────────────────────
 
 
-def _graph_registry(settings, kb):
-    """按当前配置构建 lore 图谱注册表（只读自己的 graph_<cid>.json）。"""
-    from ..core.knowledge.factory import build_graph_registry
-
-    return build_graph_registry(settings, kb)
-
 
 @router.get("/graph/stats")
 async def graph_stats(
     character_id: str | None = Query(None),
-    kb: KnowledgeBase = Depends(get_knowledge_base_dep),
+    reg=Depends(get_graph_registry_dep),
     settings=Depends(get_settings_dep),
     _: None = Depends(rate_limit),
 ):
-    """lore 图谱统计（未构建时 exists=False，不报错）。"""
-    reg = _graph_registry(settings, kb)
+    """lore 图谱统计（未构建时 exists=False，不报错）。
+
+    `reg` 可能为 None（graph_enabled=false 时工厂不装配该层），如实返回。
+    """
+    if reg is None:
+        return {
+            "exists": False,
+            "enabled": bool(getattr(settings, "graph_enabled", False)),
+            "note": "lore 图谱未启用（ROLEPLAY_GRAPH_ENABLED=false）",
+        }
     info = await asyncio.to_thread(reg.peek, character_id)
     info["enabled"] = bool(getattr(settings, "graph_enabled", False))
     return info
@@ -336,12 +348,16 @@ async def graph_entity(
     q: str = Query(..., min_length=1, max_length=200, description="实体名 / 别名 / 查询"),
     character_id: str | None = Query(None),
     hops: int = Query(1, ge=1, le=3),
-    kb: KnowledgeBase = Depends(get_knowledge_base_dep),
+    reg=Depends(get_graph_registry_dep),
     settings=Depends(get_settings_dep),
     _: None = Depends(rate_limit),
 ):
     """实体邻域子图（人工校验抽取质量）：实体链接 → 邻域边列表。"""
-    reg = _graph_registry(settings, kb)
+    if reg is None:
+        raise HTTPException(
+            status_code=404,
+            detail="lore 图谱未启用（ROLEPLAY_GRAPH_ENABLED=false）",
+        )
 
     def _run() -> dict | None:
         searcher = reg.get(character_id)
@@ -408,11 +424,19 @@ async def plot_graph_search(
     q: str = Query(..., min_length=1, max_length=200),
     character_id: str | None = Query(None),
     top_k: int = Query(3, ge=1, le=20),
+    reg=Depends(get_plot_graph_dep),
     settings=Depends(get_settings_dep),
     _: None = Depends(rate_limit),
 ):
     """剧情图谱检索调试：实体链接 → PPR → 证据块（含 via=plot_graph/plot_lexical 标记）。"""
-    reg = _plot_registry(settings)
+    # reg 可能为 None（plot_graph_enabled=false 时工厂不装配剧情层）。
+    # 与 /stats 不同，检索类接口在关闭时应明确 404 而不是 500——
+    # 500 会被前端当成"后端故障"，实际是配置未开。
+    if reg is None:
+        raise HTTPException(
+            status_code=404,
+            detail="剧情图谱未启用（ROLEPLAY_PLOT_GRAPH_ENABLED=false）",
+        )
 
     def _run():
         retr = reg.get(character_id)

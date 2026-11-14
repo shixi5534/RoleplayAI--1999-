@@ -146,6 +146,24 @@ def get_services_dep(request: Request) -> KnowledgeServices:
     return svc
 
 
+def get_plot_graph_dep(request: Request):
+    """剧情图谱注册表单例（/plot-graph/* 路由用）。
+
+    为什么必须从 services 拿而不是每次 build：`build_plot_registry` 会新建注册表，
+    而注册表内部缓存着 9.7MB 图谱与词法索引。路由里现场 build 等于**每次请求
+    重读一遍图**——实测约 1.2s，且多个面板轮询时会把 CPU 打满。
+    """
+    return get_services_dep(request).plot_graph
+
+
+def get_graph_registry_dep(request: Request):
+    """lore 知识图谱注册表单例（/graph/* 路由用）。
+
+    同上：`build_graph_registry` 会读 graph_<cid>.json，不能每请求重建。
+    """
+    return get_services_dep(request).graph_registry
+
+
 def get_character_store_dep(request: Request) -> CharacterStore:
     return get_services_dep(request).character_store
 
