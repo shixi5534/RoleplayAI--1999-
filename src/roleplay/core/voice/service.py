@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -54,7 +53,7 @@ from .profiles import (
     narrow_language,
     normalize_params,
 )
-from .queue import QueueFullError, SynthesisCancelled, SynthesisQueue
+from .queue import SynthesisCancelled, SynthesisQueue
 from .router import CONFIGURED_ENGINES, VOICE_PLANS, RouteInput, VoicePlan
 from .settings import MAX_TEXT_CHARS, VoiceSettings
 
@@ -363,7 +362,7 @@ class VoiceService:
         return binding, profile
 
     # ── 路由（唯一出口） ──
-    def route(self, *, engine: str = "", character_id: str = "") -> router.RouteDecision:
+    def route(self, *, engine: str = "", character_id: str = "") -> "voice_router.RouteDecision":
         """解析"这次用哪个引擎"。规则表见 `router.ROUTE_RULES`。
 
         刻意不接受 `overrides["engine"]`：`overrides` 是**参数**通道（音色/语速），
@@ -717,8 +716,8 @@ class VoiceService:
 
         pipeline = SpeechPipeline(
             queue=self.queue,
-            synth_fn=lambda sentence: synth_one(sentence),
-            clip_fn=self._clip_for(sentence_hint=None) if prefer_clip else None,
+            synth_fn=synth_one,
+            clip_fn=self._clip_lookup() if prefer_clip else None,
             segment_by_sentence=self.voice.segment_by_sentence,
             engine_fingerprint=lambda: params.engine,
         )
@@ -731,7 +730,7 @@ class VoiceService:
         ):
             yield chunk
 
-    def _clip_for(self, sentence_hint: str | None):
+    def _clip_lookup(self):
         """原声库零 GPU 查询回调（`prefer_clip` 方案用）。
 
         命中判据刻意保守：只用**整句完全相等**去匹配切片字幕。原因：
@@ -995,6 +994,9 @@ class VoiceService:
 
     def _cache_put(self, key: str, result: SynthResult) -> None:
         self.cache.put(key, result)
+
+    def _cache_path(self, key: str, media_type: str) -> Path:  # 兼容旧调用点
+        return self.cache.path_for(key, media_type)
 
     def _evict_if_needed(self) -> None:  # 兼容旧调用点
         self.cache.evict_if_needed()

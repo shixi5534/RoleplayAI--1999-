@@ -40,16 +40,23 @@ from .engine import VoiceEngineError
 logger = logging.getLogger(__name__)
 
 
-class QueueFullError(RuntimeError):
-    """队列已满（背压信号）。调用方应映射成 HTTP 429，而不是 503。
+class QueueFullError(VoiceEngineError):
+    """队列已满（背压信号）。
 
-    与"引擎失败"必须区分：429 表示"等一下再来"，503 表示"后端坏了"。
-    混成一个码，前端就没法给出正确的下一步提示（重试 vs 报障）。
+    继承 `VoiceEngineError(retryable=True)`：既有 `api/voice*.py` 用
+    `except VoiceEngineError` → 503 可重试映射，"队列已满"语义上确实是
+    "等一下再来"，落 503 可重试不会误导前端。
 
-    刻意**不**继承 `VoiceEngineError`：`VoiceEngineError` 走的是"503 可重试 /
-    400 不可重试"的既有映射，而"队列已满"必须是 429。让 API 层能分开处理，
-    比塞进同一个except 分支更诚实。
+    为什么还带 `http_status_hint = 429`：语义上 429 更精确（限流/拥塞），
+    而 503 容易被读成"后端坏了"。API 层（不属本轮改动范围）将来可以按
+    `getattr(exc, "http_status_hint", None)` 单独映射成 429，**不需要改异常类型**
+    ——这正是把提示位挂在异常上而不是要求调用方 `isinstance` 判类的原因。
     """
+
+    http_status_hint = 429
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=True)
 
 
 class SynthesisCancelled(VoiceEngineError):
@@ -180,16 +187,27 @@ class SynthesisQueue:
 
         指纹只用**进程内可比**的字段（不含模型身份/参考音频摘要那些磁盘缓存
         关心的东西）：合并是"这次请求是否同一份工作"，不是"能否复用旧音频"。
+
+        `params` 同时接受对象（EffectiveParams）与 dict：只支持其中一种会让
+        另一种**静默退化成全默认值**，从而把"语速不同"的两条请求误合并——
+        表现为"改了语速没生效"，而这类 bug 完全没有报错。
         """
+        def pick(name: str, default):
+            if isinstance(params, dict):
+                value = params.get(name, default)
+            else:
+                value = getattr(params, name, default)
+            return default if value is None else value
+
         payload = {
-            "voice_id": getattr(params, "voice_id", ""),
-            "speed": getattr(params, "speed", 1.0),
-            "pitch_hz": getattr(params, "pitch_hz", 0.0),
-            "volume": getattr(params, "volume", 1.0),
-            "language": getattr(params, "language", "en"),
-            "reference": getattr(params, "reference_id", "") or "",
+            "voice_id": pick("voice_id", ""),
+            "speed": pick("speed", 1.0),
+            "pitch_hz": pick("pitch_hz", 0.0),
+            "volume": pick("volume", 1.0),
+            "language": pick("language", "en"),
+            "reference": pick("reference_id", "") or "",
             "extra": sorted(
-                (str(k), str(v)) for k, v in (getattr(params, "extra", {}) or {}).items()
+                (str(k), str(v)) for k, v in (pick("extra", {}) or {}).items()
             ),
         }
         return SynthJob(
