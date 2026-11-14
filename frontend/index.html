@@ -320,7 +320,7 @@
   <script src="./js/live2d.js?v=12"></script>
   <!-- 语音域（录音 STT / 合成 TTS / 方案切换）：模块化后走 domains/voice/index.js。
        它同时把事件总线挂到 window.RoleplayEvents，供经典脚本订阅（见下）。 -->
-  <script type="module" src="./js/domains/voice/index.js?v=8"></script>
+  <script type="module" src="./js/domains/voice/index.js?v=9"></script>
   <!-- 语音→宠物 适配器（经典脚本）：订阅 voice:stt-result 后调用 RoleplayPet.onVoiceInput，
        复现原 voice.js 里那句直接调用。必须排在语音模块之后。 -->
   <script src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>

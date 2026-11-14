@@ -240,5 +240,100 @@ t("storage 读写损坏数据不抛", () => {
   assert.equal(DOM.storage.getJSON("k_bad", "fallback"), "fallback");
 });
 
+console.log("\n[voice-status]");
+
+const VS = await import("../js/domains/voice/voice-status.js");
+
+t("fmtMs 毫秒/秒分档", () => {
+  assert.equal(VS.fmtMs(0), "0ms");
+  assert.equal(VS.fmtMs(420), "420ms");
+  assert.equal(VS.fmtMs(1500), "1.5s");
+  assert.equal(VS.fmtMs(null), "—");
+  assert.equal(VS.fmtMs(-1), "—");
+});
+
+t("⚠️ describeQueue 必须说出「排队中 N 条」", () => {
+  // 这是整个交付的要求原话："兑现面板能显示排队中 3 条"。
+  const r = VS.describeQueue({ depth: 3, inflight: 1, max_depth: 8, avg_queue_wait_ms: 4200 });
+  assert.ok(r.text.includes("排队中 3 条"), `实际：${r.text}`);
+  assert.ok(r.text.includes("正在合成 1 条"), `实际：${r.text}`);
+  assert.ok(r.text.includes("平均等 4.2s"), `实际：${r.text}`);
+  assert.equal(r.busy, true);
+  assert.equal(r.level, "queued");
+});
+
+t("describeQueue 空闲态不能显示排队", () => {
+  const r = VS.describeQueue({ depth: 0, inflight: 0, max_depth: 8 });
+  assert.equal(r.text.includes("排队中"), false);
+  assert.ok(r.text.includes("队列空闲"));
+  assert.equal(r.busy, false);
+});
+
+t("⚠️ describeQueue 满档判断要与后端 _full() 一致", () => {
+  // 后端：inflight >= slots && queued >= max_depth。面板显示"空闲"而实际一点就 429
+  // 比不显示更糟，所以 level=full 必须只在 inflight>0 且 depth 到达上限时出现。
+  const full = VS.describeQueue({ depth: 8, inflight: 1, max_depth: 8 });
+  assert.equal(full.level, "full");
+  // 槽位空着但 depth 到上限：不是"满"（下一次请求能立刻执行）
+  const notFull = VS.describeQueue({ depth: 8, inflight: 0, max_depth: 8 });
+  assert.notEqual(notFull.level, "full");
+});
+
+t("describeQueue 字段缺失时降级而不是抛", () => {
+  assert.ok(VS.describeQueue(null).text.includes("不可用"));
+  assert.ok(VS.describeQueue({}).text.includes("队列空闲"));
+});
+
+t("describeRoute 给出引擎与来源", () => {
+  const r = VS.describeRoute({
+    engine: "audio8",
+    rule: "plan-default",
+    source: "方案预设(audio8_clone)",
+    note: "没有更高优先级的来源时，按方案预设的引擎走。",
+    chain: ["audio8", "edge"],
+  });
+  assert.ok(r.text.includes("audio8"));
+  assert.ok(r.text.includes("方案预设"), `实际：${r.text}`);
+  // 回退链要显示出来：用户要知道"Audio8 挂了会变成 Edge 音色"
+  assert.ok(r.text.includes("edge"), `实际：${r.text}`);
+  // note 是"为什么这么定优先级"的原文，必须原样带出供 tooltip 显示
+  assert.equal(r.note, "没有更高优先级的来源时，按方案预设的引擎走。");
+});
+
+t("describeRoute 无数据不抛", () => {
+  assert.ok(VS.describeRoute(null).text.includes("不可用"));
+});
+
+t("⚠️ describeTimings 必须区分「没跑过」与「很快」", () => {
+  // has_run=false 是"本次启动还没合成过"，不是"快到 0ms"。
+  // 混为一谈会让面板显示 0ms 三段，用户以为语音快得离谱。
+  const never = VS.describeTimings({ has_run: false });
+  assert.equal(never.rows.length, 0);
+  assert.ok(never.text.includes("还没合成过"), `实际：${never.text}`);
+
+  const ran = VS.describeTimings({
+    has_run: true, chunks: 2, queue_wait_ms: 8000, synth_ms: 3000,
+    first_audio_ms: 11000, total_ms: 12000, notes: [],
+  });
+  assert.equal(ran.rows.length, 3);
+  const byKey = Object.fromEntries(ran.rows.map((x) => [x.key, x]));
+  assert.equal(byKey.queue_wait_ms.value, "8.0s");
+  assert.equal(byKey.synth_ms.value, "3.0s");
+  assert.equal(byKey.first_audio_ms.value, "11.0s");
+  // 每段都要有"它到底是什么"，否则三个裸数字只是装饰
+  for (const row of ran.rows) assert.ok(row.why && row.why.length > 2, row.label);
+  assert.ok(ran.text.includes("2 段"));
+});
+
+t("describeTimings 叫停/被拒要有字样", () => {
+  const r = VS.describeTimings({
+    has_run: true, chunks: 1, cancelled: true, refused: false,
+    notes: ["用户叫停（排队中放弃）"],
+  });
+  assert.ok(r.text.includes("已叫停"));
+  assert.deepEqual(r.notes, ["用户叫停（排队中放弃）"]);
+});
+
 console.log(`\n结果：${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
+

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -129,6 +130,11 @@ class EffectiveParams:
     allow_synthesis: bool = True
     # 命中的路由规则名（诊断/日志用）
     route_rule: str = ""
+    # 命中规则的**理由**与来源（面板要能显示"为什么这次用了这个引擎"）。
+    # 只有规则名不够：`plan-default` 这种名字对用户没有意义，
+    # 而 `note` 里存着"当初为什么这么定优先级"这一手信息（router.ROUTE_RULES）。
+    route_note: str = ""
+    route_source: str = ""
 
     def cache_fingerprint(self) -> dict[str, Any]:
         """参与缓存键的字段（不含 text，text 由调用方拼进去）。"""
@@ -177,6 +183,10 @@ class VoiceService:
         # 不一致就直接放弃——单卡串行排队可能长达数十秒，若不能中途放弃，
         # 用户连点几次会排出十几条没人听的合成任务，白占显存。
         self._interrupt_epoch = 0
+        # 上一次流式 speak() 的三段打点快照（面板字段；None = 进程起来还没合成过）。
+        # 存 dict 而不是 SpeakStats：service 不该为了"给面板看一眼"而 import
+        # pipeline 的具体类型（pipeline 是延迟 import 的，这里也一样）。
+        self._last_speak_stats: dict[str, Any] | None = None
         self._runtime_path = self.profiles.root / "runtime.json"
         self._runtime = self._load_runtime()
         # 推理服务进程托管（可选；未配置命令时只有状态查询可用）
@@ -452,6 +462,8 @@ class VoiceService:
             chain=decision.chain,
             allow_synthesis=decision.allow_synthesis,
             route_rule=decision.rule,
+            route_note=decision.note,
+            route_source=decision.source,
         )
 
     def _resolve_language(
@@ -633,19 +645,82 @@ class VoiceService:
             cached = self.cache.get(cache_key, params)
             if cached is not None:
                 logger.debug("声音中心缓存命中：%s…", clean[:24])
+                # 缓存命中也记一次打点：面板要显示的三段耗时不能因为"这句以前念过"
+                # 就一片空白。这里 synth_ms=0 是**真实值**（确实没跑推理），
+                # 配合 notes 里的"缓存命中"才不会被误读成"推理快到 0ms"。
+                self._record_single_stats(
+                    queue_wait_ms=0, synth_ms=0, notes=["缓存命中（未推理）"]
+                )
                 return cached
 
         epoch = self._interrupt_epoch
         job = self.queue.make_job(clean, engine=params.engine, params=params)
-        result = await self.queue.submit(
-            job,
-            epoch=epoch,
-            is_stale=self._is_stale,
-            work=lambda: self._run_chain(req, params.chain, epoch),
+        started = time.monotonic()
+        try:
+            result = await self.queue.submit(
+                job,
+                epoch=epoch,
+                is_stale=self._is_stale,
+                work=lambda: self._run_chain(req, params.chain, epoch),
+            )
+        except VoiceEngineError as exc:
+            # 失败也要留一次打点：429（队列满）/ 叫停时，面板上的队列数字恰恰是
+            # 用户最需要看的。不留痕会让面板显示上一次**成功**的耗时，
+            # 用户会以为这次也成功了却没声音。
+            kind = getattr(exc, "error_kind", "")
+            self._record_single_stats(
+                queue_wait_ms=0,
+                synth_ms=0,
+                notes=[str(exc)],
+                refused=(kind == "queue_full"),
+                cancelled=(kind == "cancelled"),
+            )
+            raise
+        total_ms = int((time.monotonic() - started) * 1000)
+        synth_ms = int(getattr(result, "elapsed_ms", 0) or 0)
+        self._record_single_stats(
+            queue_wait_ms=max(0, total_ms - synth_ms),
+            synth_ms=synth_ms,
+            total_ms=total_ms,
+            cached=bool((getattr(result, "params", {}) or {}).get("cached")),
         )
         if use_cache:
             self.cache.put(cache_key, result)
         return result
+
+    def _record_single_stats(
+        self,
+        *,
+        queue_wait_ms: int,
+        synth_ms: int,
+        total_ms: int | None = None,
+        notes: list[str] | None = None,
+        cached: bool = False,
+        refused: bool = False,
+        cancelled: bool = False,
+    ) -> None:
+        """把一次**单段**合成（`/voice/tts` `/voice/synthesize` 走的路径）记成打点。
+
+        为什么单段路径也要记：浏览器自动朗读用的是 `/voice/tts` → `synthesize()`，
+        它**不经过** `SpeechPipeline`，因此原先不会写 `last_stats`。结果是面板的
+        「三段耗时」区块对最主流的用法永远显示"还没合成过"——等于这块面板白做。
+        这条把两条合成路径统一到同一个观测口径上。
+
+        三段的语义在单段路径下仍然成立：排队等槽位 / 引擎推理 / 首音频（这里等于
+        总耗时，因为服务端是一次 POST 返回整段字节，没有真正的流式）。
+        """
+        total = total_ms if total_ms is not None else queue_wait_ms + synth_ms
+        self._last_speak_stats = {
+            "chunks": 1,
+            "clip_hits": 0,
+            "queue_wait_ms": int(queue_wait_ms),
+            "synth_ms": int(synth_ms),
+            "first_audio_ms": int(total),
+            "total_ms": int(total),
+            "cancelled": bool(cancelled),
+            "refused": bool(refused),
+            "notes": list(notes or (["缓存命中（未推理）"] if cached else [])),
+        }
 
     async def _run_chain(
         self, req: SynthRequest, chain: tuple[str, ...], epoch: int
@@ -765,13 +840,20 @@ class VoiceService:
             segment_by_sentence=self.voice.segment_by_sentence,
             engine_fingerprint=lambda: params.engine,
         )
-        async for chunk in pipeline.speak(
-            text_iter,
-            epoch=epoch,
-            is_stale=self._is_stale,
-            prefer_clip=prefer_clip,
-        ):
-            yield chunk
+        try:
+            async for chunk in pipeline.speak(
+                text_iter,
+                epoch=epoch,
+                is_stale=self._is_stale,
+                prefer_clip=prefer_clip,
+            ):
+                yield chunk
+        finally:
+            # 无论正常跑完、被叫停、还是调用方放弃生成器（SSE 断开 / 提前 break），
+            # 都把打点抄到实例上供 capabilities.last_stats 读取。
+            # 必须放在 finally 里：pipeline 自己已经在 finally 落盘了真实统计，
+            # 若这里只在正常路径抄，中断后面板会一直显示**上上次**的数字。
+            self._last_speak_stats = pipeline.last_stats.as_dict()
 
     def _clip_lookup(self):
         """原声库零 GPU 查询回调（`prefer_clip` 方案用）。
@@ -837,6 +919,25 @@ class VoiceService:
         """面板/诊断页的队列视图：depth / inflight / 排队耗时 / 拒绝数。"""
         return self.queue.snapshot().as_dict()
 
+    def route_preview(self, *, character_id: str = "", engine: str = "") -> dict[str, Any]:
+        """"现在这一句会用哪个引擎、为什么" —— 面板要显示的那句话。
+
+        为什么单独给一个入口而不是让前端读 `routes` 规则表自己推：
+        规则表是 7 条按优先级排列的谓词，"当前命中哪一条"需要结合**实时状态**
+        （配置引擎 / 方案 / Audio8 是否成形 / 角色档案）。前端复刻这套推导
+        必然与后端漂移，而漂移的表现是"面板说用 Audio8、实际用了 Edge"——
+        比不显示更糟。
+        """
+        decision = self.route(engine=engine, character_id=character_id)
+        return {
+            "engine": decision.engine,
+            "chain": list(decision.chain),
+            "allow_synthesis": decision.allow_synthesis,
+            "rule": decision.rule,
+            "note": decision.note,
+            "source": decision.source,
+        }
+
     # ── 能力/诊断 ──
     def capabilities(self) -> dict[str, Any]:
         s = self.settings
@@ -882,8 +983,40 @@ class VoiceService:
             "tts_backend_enabled": bool(getattr(s, "tts_backend_enabled", False)),
             # 路由规则表自描述：面板/诊断可显示"为什么这次用了这个引擎"
             "routes": voice_router.describe(),
+            # **当前**会命中哪一条规则（结合实时配置/方案/Audio8 成形状态推导）。
+            # 与 routes 的区别：routes 是"全部规则与优先级"（静态表），
+            # route 是"此刻这一句会走哪条、理由是什么"。面板两个都要：
+            # 前者解释机制，后者解释现象。
+            "route": self.route_preview(),
             "queue": self.queue_snapshot(),
+            "segment_by_sentence": self.voice.segment_by_sentence,
+            # 上一次 speak() 的三段打点（队列/推理/首音频）。
+            # 为什么挂在 capabilities 而不是单独端点：面板本来就轮询 capabilities，
+            # 再加一个端点意味着两个请求的时序可以错开，读到的排队数与三段耗时
+            # 来自不同瞬间——用户看到的数字会自相矛盾。
+            "last_stats": self.last_stats(),
         }
+
+    def last_stats(self) -> dict[str, Any]:
+        """上一次流式 speak() 的三段打点（没有跑过就返回空统计 + has_run=False）。
+
+        面板用它兑现"显示三段耗时，让用户知道为什么慢"。
+        刻意带 `has_run`：全 0 与"还没合成过"在数字上无法区分，
+        而它们的含义完全不同（一个是"快到 0ms"，一个是"还没跑过"）。
+        """
+        stats = self._last_speak_stats
+        out = dict(stats) if stats else {}
+        out.setdefault("chunks", 0)
+        out.setdefault("clip_hits", 0)
+        out.setdefault("queue_wait_ms", 0)
+        out.setdefault("synth_ms", 0)
+        out.setdefault("first_audio_ms", 0)
+        out.setdefault("total_ms", 0)
+        out.setdefault("cancelled", False)
+        out.setdefault("refused", False)
+        out.setdefault("notes", [])
+        out["has_run"] = bool(stats)
+        return out
 
     async def audio8_status(self) -> dict[str, Any]:
         """诊断页用：服务在线探测 + 队列/并发/进程信息。"""

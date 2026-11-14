@@ -22,6 +22,7 @@ import { voiceStore } from "../../core/state.js";
 import { createRecorder, isRecordingSupported } from "./voice-recorder.js";
 import { createPlayer } from "./voice-player.js";
 import { createVoiceSwitch } from "./voice-switch.js";
+import { createVoiceStatus } from "./voice-status.js";
 import * as api from "./voice-api.js";
 
 let micBtn = null;
@@ -31,6 +32,7 @@ let initialized = false;
 let recorder = null;
 let player = null;
 let voiceSwitch = null;
+let voiceStatus = null;
 
 /** 当前角色 id，供 TTS 套用角色声音绑定。由 chat 域在切换角色时写入。 */
 let currentCharacterId = "";
@@ -163,6 +165,19 @@ function buildVoicePanel() {
   voiceSwitch = switcher;
   switcher.refresh();
 
+  // 状态区块（排队中 N 条 / 当前引擎 / 命中规则理由 / 三段耗时）。
+  // 这是「让用户知道为什么慢」的唯一入口：语音面板此前只显示配置项，
+  // 用户遇到"点了没声音、十几秒后才出声"时面板上没有任何线索——
+  // 而真实原因（排队 / 推理慢 / 路由去了 Edge）恰恰都能在这里一眼看到。
+  const status = createVoiceStatus({
+    mount: panel.querySelector(".voice-panel-body"),
+    pollMs: 2000,
+  });
+  voiceStatus = status;
+  // 打开面板才刷新：闭合时拉一次没人看，还会让 capabilities 在空闲时被空转。
+  status.refresh().catch(() => {});
+  status.start();
+
   voicePanel = panel;
 }
 
@@ -171,12 +186,27 @@ export function toggleVoicePanel(force) {
   if (!voicePanel) return;
   const show = force != null ? force : voicePanel.hidden;
   voicePanel.hidden = !show;
+  // 每次打开都立刻刷一次：用户点开面板的动机通常是"刚才怎么没声音"，
+  // 此时最需要的是**当下**的队列/耗时，而不是 5 秒前的轮询结果。
+  if (show && voiceStatus) {
+    voiceStatus.refresh().catch(() => {});
+    voiceStatus.start();
+  }
 }
 
 /* ─────────────── 对外行为 ─────────────── */
 
 export function speak(text, opts) {
-  return player.speak(text, opts);
+  // 合成**开始**就立刻刷一次：排队是"点下去之后立刻发生的"，此时面板必须
+  // 马上说出"排队中 N 条"。等定时轮询（2s）可能刚好错过整段排队窗口，
+  // 用户就会觉得"它明明等了 6 秒，面板却说队列空闲"——面板变得不可信。
+  if (voiceStatus) voiceStatus.refresh().catch(() => {});
+  return player.speak(text, opts).finally(() => {
+    // 合成结束后再刷一次：三段耗时（排队/推理/首音频）是**刚发生**的这次
+    // 合成产生的，等下一轮轮询会让用户以为那个数字还是上一句的。
+    // 失败也要刷：429（队列满）时队列数字恰恰是用户最需要看的。
+    if (voiceStatus) voiceStatus.refresh().catch(() => {});
+  });
 }
 export function stopSpeaking() {
   player.stop();
@@ -250,5 +280,6 @@ export function debugState() {
     characterId: currentCharacterId,
     hasPanel: !!document.getElementById("voice-panel"),
     hasSwitch: !!document.getElementById("voice-switch"),
+    hasStatus: !!document.getElementById("voice-status"),
   };
 }

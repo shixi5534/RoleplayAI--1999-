@@ -625,6 +625,184 @@ class TestVoiceCenterAPI:
         assert http_status_for(fatal) == 400
         assert error_reason_for(fatal) == "invalid_request"
 
+    def test_capabilities_exposes_queue_and_routes(self, tmp_path):
+        """面板要渲染「排队中 N 条 / 当前引擎 / 命中规则」，字段就必须真在这儿。
+
+        为什么用 capabilities 同时带 queue + route 而不是让面板自己推：
+        两个独立请求的时序可以错开，"排队数"与"当前引擎"会来自不同瞬间，
+        用户看到的数字自相矛盾。同一份快照里给出才是一致的一组。
+        """
+        svc = VoiceService(settings_for(tmp_path))
+        caps = svc.capabilities()
+
+        # queue：面板的「排队中 N 条」直接读这些键
+        q = caps["queue"]
+        for key in (
+            "depth",
+            "inflight",
+            "max_depth",
+            "avg_queue_wait_ms",
+            "last_queue_wait_ms",
+            "refused_full",
+            "slots",
+        ):
+            assert key in q, f"capabilities.queue 缺 {key}——面板读不到排队数字"
+
+        # routes：静态规则表（解释机制）
+        assert isinstance(caps["routes"], list) and caps["routes"]
+        assert all({"rule", "note"} <= set(r) for r in caps["routes"])
+
+        # route：当前命中的那一条（解释现象），必须带理由
+        route = caps["route"]
+        assert route["engine"] in ("edge", "audio8")
+        assert route["rule"], "route.rule 空 → 面板无法显示命中哪条规则"
+        assert route["note"], "route.note 空 → 面板无法解释「为什么用这个引擎」"
+
+        # last_stats：三段耗时；没跑过时必须是 has_run=False 而不是全 0
+        stats = caps["last_stats"]
+        assert stats["has_run"] is False
+        for key in ("queue_wait_ms", "synth_ms", "first_audio_ms"):
+            assert key in stats
+
+    def test_last_stats_recorded_after_speak(self, tmp_path):
+        """跑过一次 speak 之后，三段耗时必须真的出现在 capabilities 里。
+
+        这是「面板能显示三段耗时」的后端兑现点：字段存在但永远是空统计，
+        等于面板永远显示"还没合成过"。
+        """
+        import asyncio
+
+        from roleplay.core.voice.engine import SynthResult
+
+        svc = VoiceService(settings_for(tmp_path))
+        svc.registry.audio8.available = lambda: True  # type: ignore[method-assign]
+
+        async def fake_synth(req):
+            return SynthResult(
+                audio=b"RIFF", media_type="audio/wav", engine="audio8",
+                voice_id="v", elapsed_ms=42,
+            )
+
+        svc.registry.audio8.synthesize = fake_synth  # type: ignore[method-assign]
+
+        async def run():
+            async def stream():
+                yield "Hello there."
+
+            return [c async for c in svc.speak(stream())]
+
+        chunks = asyncio.run(run())
+        assert chunks, "speak() 没产出任何音频块"
+
+        stats = svc.capabilities()["last_stats"]
+        assert stats["has_run"] is True
+        assert stats["chunks"] == 1
+        assert stats["synth_ms"] > 0
+        assert stats["first_audio_ms"] > 0
+
+    def test_segment_by_sentence_reaches_capabilities(self, tmp_path):
+        """切句开关要能在面板上看到（否则用户无法判断"为什么首音频更早"）。"""
+        svc = VoiceService(settings_for(tmp_path, voice_segment_by_sentence=True))
+        assert svc.capabilities()["segment_by_sentence"] is True
+
+    def test_single_synthesize_path_also_records_timings(self, tmp_path):
+        """⚠️ `/voice/tts` 走的 `synthesize()` 必须也写三段耗时。
+
+        为什么这条是关键：浏览器自动朗读与既有前端都用 `/voice/tts`，它**不经过**
+        `SpeechPipeline`。如果只让 pipeline 写 last_stats，面板的「三段耗时」
+        对最主流的用法永远显示"还没合成过"——这块面板等于白做。
+        """
+        import asyncio
+
+        from roleplay.core.voice.engine import SynthResult
+
+        svc = VoiceService(settings_for(tmp_path))
+        svc.registry.audio8.available = lambda: True  # type: ignore[method-assign]
+
+        async def fake_synth(req):
+            return SynthResult(
+                audio=b"RIFF", media_type="audio/wav", engine="audio8",
+                voice_id="v", elapsed_ms=37,
+            )
+
+        svc.registry.audio8.synthesize = fake_synth  # type: ignore[method-assign]
+
+        asyncio.run(svc.synthesize("Hello there.", use_cache=False))
+        stats = svc.capabilities()["last_stats"]
+        assert stats["has_run"] is True
+        assert stats["chunks"] == 1
+        # synth_ms 必须反映引擎自报耗时，否则"推理"那段永远是 0
+        assert stats["synth_ms"] == 37
+        assert stats["first_audio_ms"] >= 0
+
+    def test_cache_hit_records_but_marks_why(self, tmp_path):
+        """缓存命中也留打点，但必须写清"未推理"。
+
+        否则 synth_ms=0 会被读成"推理快到 0ms"——那是个看起来合理、
+        实际完全错误的数字。缓存路径与推理路径在面板上必须能区分。
+        """
+        import asyncio
+
+        from roleplay.core.voice.engine import SynthResult
+
+        svc = VoiceService(settings_for(tmp_path))
+        svc.registry.audio8.available = lambda: True  # type: ignore[method-assign]
+        calls = {"n": 0}
+
+        async def fake_synth(req):
+            calls["n"] += 1
+            return SynthResult(
+                audio=b"RIFF", media_type="audio/wav", engine="audio8",
+                voice_id="v", elapsed_ms=11,
+            )
+
+        svc.registry.audio8.synthesize = fake_synth  # type: ignore[method-assign]
+
+        asyncio.run(svc.synthesize("Same line.", use_cache=True))
+        asyncio.run(svc.synthesize("Same line.", use_cache=True))
+        assert calls["n"] == 1, "第二次应命中缓存，不该再打引擎"
+
+        stats = svc.capabilities()["last_stats"]
+        assert stats["synth_ms"] == 0          # 确实没推理
+        assert any("缓存" in n for n in stats["notes"]), (
+            "缓存命中必须在 notes 里留痕，否则 0ms 会被误读成「推理极快」"
+        )
+
+    def test_failed_synthesize_still_records(self, tmp_path):
+        """失败路径也要留打点：429 时队列数字正是用户最需要看的。
+
+        若不留痕，面板会继续显示上一次**成功**的耗时，用户会以为这次也成了。
+        """
+        import asyncio
+
+        from roleplay.core.voice.engine import VoiceEngineError
+
+        svc = VoiceService(settings_for(tmp_path))
+        svc.registry.audio8.available = lambda: True  # type: ignore[method-assign]
+
+        async def boom(req):
+            raise VoiceEngineError("引擎炸了")
+
+        svc.registry.audio8.synthesize = boom  # type: ignore[method-assign]
+        # 回退也关掉，确保异常真的冒上来
+        svc._runtime = {"fallback_edge": False}
+
+        with pytest.raises(VoiceEngineError):
+            asyncio.run(svc.synthesize("Will fail.", use_cache=False))
+
+        stats = svc.capabilities()["last_stats"]
+        assert stats["has_run"] is True, "失败也必须留下打点痕迹"
+        assert stats["notes"], "失败原因要写在 notes 里，不能只有一个空统计"
+
+    def test_routes_endpoint_visible_via_http(self, tmp_path):
+        """验收口径：起服务后 GET /voice/capabilities 能看到 routes 与 queue。"""
+        with _SettingsScope(settings_for(tmp_path)):
+            with TestClient(app) as client:
+                body = client.get("/voice/capabilities").json()
+                assert "routes" in body and "queue" in body
+                assert "route" in body and "last_stats" in body
+                assert body["queue"]["max_depth"] >= 0
+
     def test_synthesize_text_too_long_400(self, tmp_path):
         with _SettingsScope(settings_for(tmp_path)):
             with TestClient(app) as client:
