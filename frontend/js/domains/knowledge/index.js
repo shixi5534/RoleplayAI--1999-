@@ -8,13 +8,13 @@
  * 改名字会破坏任何外部引用，而收益只是「看起来整齐」。
  */
 
-import * as panel from "./kb-panel.js";
+import * as kbPanel from "./kb-panel.js";
 
-export const open = panel.openPanel;
-export const close = panel.closePanel;
-export const toggle = panel.togglePanel;
-export const refresh = panel.refreshAll;
-export const debugState = panel.debugState;
+export const open = kbPanel.openPanel;
+export const close = kbPanel.closePanel;
+export const toggle = kbPanel.togglePanel;
+export const refresh = kbPanel.refreshAll;
+export const debugState = kbPanel.debugState;
 
 if (typeof window !== "undefined") {
   window.KnowledgePanel = { open, close, toggle, refresh };
@@ -26,7 +26,7 @@ if (typeof window !== "undefined") {
   // 否则 DOM 可能还没建好（例如本模块依赖的 #kb-backdrop 在 body 中）。
   function boot() {
     try {
-      panel.init();
+      kbPanel.init();
     } catch (err) {
       console.warn("[knowledge] 初始化失败：", err && err.message);
     }

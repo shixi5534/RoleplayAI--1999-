@@ -14,7 +14,7 @@
 import { toast } from "../../ui/toast.js";
 import { characterStore } from "../../core/state.js";
 import { emit } from "../../core/events.js";
-import * as api from "./character-api.js";
+import * as characterApi from "./character-api.js";
 
 let els = {};
 let characters = [];
@@ -63,7 +63,7 @@ export function isOpen() {
 
 async function loadCharacters() {
   try {
-    const data = await api.listCharacters();
+    const data = await characterApi.listCharacters();
     characters = (data && data.characters) || [];
     activeId = (data && data.active_id) || null;
     characterStore.set({ id: activeId || "", loaded: true }, { silent: true });
@@ -129,7 +129,7 @@ function renderList() {
 
 async function refreshActiveCharacter() {
   try {
-    const data = await api.getActiveCharacter();
+    const data = await characterApi.getActiveCharacter();
     const name = (data && data.name) || "无名者";
     const chatName = document.getElementById("chat-name");
     const avatar = document.getElementById("chat-avatar");
@@ -145,7 +145,7 @@ async function refreshActiveCharacter() {
 
 async function activate(id, silent) {
   try {
-    await api.activateCharacter(id);
+    await characterApi.activateCharacter(id);
     activeId = id;
     await refreshActiveCharacter();
     await loadCharacters();
@@ -158,7 +158,7 @@ async function activate(id, silent) {
 async function removeCharacter(id) {
   if (!window.confirm("确定删除该角色？此操作不可撤销。")) return;
   try {
-    await api.deleteCharacter(id);
+    await characterApi.deleteCharacter(id);
     toast("🗑️", "已删除角色");
     await loadCharacters();
   } catch (e) {
@@ -173,7 +173,7 @@ function openForm(id) {
   if (els.formErr) els.formErr.textContent = "";
   if (id) {
     if (els.formTitle) els.formTitle.textContent = "编辑角色";
-    api.getCharacter(id)
+    characterApi.getCharacter(id)
       .then((d) => fillForm((d && d.card) || {}))
       .catch(() => fillForm({}));
   } else {
@@ -292,10 +292,10 @@ async function save() {
   }
   try {
     if (editingId) {
-      await api.updateCharacter(editingId, payload);
+      await characterApi.updateCharacter(editingId, payload);
       toast("✅", "已更新", payload.name);
     } else {
-      const d = await api.createCharacter(payload);
+      const d = await characterApi.createCharacter(payload);
       toast("✅", "已新建", payload.name);
       if (d && d.id) await activate(d.id, true);
     }
@@ -312,7 +312,7 @@ async function webIngest() {
   const q = window.prompt("联网检索并入知识库，输入查询词：", "");
   if (!q || !q.trim()) return;
   try {
-    const d = await api.webIngest(q.trim(), 5);
+    const d = await characterApi.webIngest(q.trim(), 5);
     toast(
       "🌐",
       "联网入库",

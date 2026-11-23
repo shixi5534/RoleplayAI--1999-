@@ -28,19 +28,19 @@
  *   init / toggle / open / close / isOpen / buildOverride / getDisplayName / onChanged
  */
 
-import * as panel from "./llm-panel.js";
+import * as llmPanel from "./llm-panel.js";
 
-export const init = panel.init;
-export const toggle = panel.toggle;
-export const open = panel.open;
-export const close = panel.close;
-export const isOpen = panel.isOpen;
-export const buildOverride = panel.buildOverride;
-export const getDisplayName = panel.getDisplayName;
-export const onChanged = panel.onChanged;
+export const init = llmPanel.init;
+export const toggle = llmPanel.toggle;
+export const open = llmPanel.open;
+export const close = llmPanel.close;
+export const isOpen = llmPanel.isOpen;
+export const buildOverride = llmPanel.buildOverride;
+export const getDisplayName = llmPanel.getDisplayName;
+export const onChanged = llmPanel.onChanged;
 
 /** 调试入口，便于在控制台核对状态而不污染正式 API。 */
-export const debugState = panel._debugState;
+export const debugState = llmPanel._debugState;
 
 const GLOBAL = {
   init, toggle, open, close, isOpen, buildOverride, getDisplayName, onChanged,

@@ -13,12 +13,12 @@
  * 反过来说：若将来把 pet.js 的读取提到顶层，这里就会坏。
  */
 
-import * as panel from "./chat-panel.js";
+import * as chatPanel from "./chat-panel.js";
 import { getSessionId, resetSessionId } from "./chat-text.js";
 
-export const send = (text, opts) => panel.sendMessage(text, opts);
+export const send = (text, opts) => chatPanel.sendMessage(text, opts);
 export { getSessionId, resetSessionId };
-export const debugState = panel.debugState;
+export const debugState = chatPanel.debugState;
 
 if (typeof window !== "undefined") {
   window.RoleplayChat = { send, getSessionId };
@@ -28,7 +28,7 @@ if (typeof window !== "undefined") {
   // 模块化后同样在解析完成时自己初始化一次。
   function boot() {
     try {
-      panel.init();
+      chatPanel.init();
     } catch (err) {
       console.warn("[chat] 初始化失败：", err && err.message);
     }

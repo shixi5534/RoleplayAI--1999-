@@ -25,7 +25,7 @@
  */
 
 import { esc } from "../../core/dom.js";
-import * as api from "./voice-api.js";
+import * as voiceApi from "./voice-api.js";
 
 /**
  * 毫秒 → 人话。
@@ -222,7 +222,7 @@ export function createVoiceStatus({ mount, pollMs = 2000 } = {}) {
   }
 
   async function refresh() {
-    const caps = await api.capabilities();
+    const caps = await voiceApi.capabilities();
     render(caps);
     return caps;
   }

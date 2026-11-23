@@ -3,7 +3,7 @@
  *
  * 拆分理由：原 llm-switch.js 715 行，其中约 350 行是纯 DOM 构建与表单状态机，
  * 与「什么是坏配置」「要不要走 override」这类判断混在一起。判断已移到
- * llm-model.js（可单测），端点已移到 llm-api.js，本文件只负责「把状态画出来、
+ * llm-llmModel.js（可单测），端点已移到 llm-llmApi.js，本文件只负责「把状态画出来、
  * 把用户操作翻译成调用」。
  *
  * 行为契约（全部沿用原文，未做「优化」）：
@@ -15,8 +15,8 @@
 
 import { toast } from "../../ui/toast.js";
 import { emit, on } from "../../core/events.js";
-import * as model from "./llm-model.js";
-import * as api from "./llm-api.js";
+import * as llmModel from "./llm-model.js";
+import * as llmApi from "./llm-api.js";
 
 let backdrop = null;
 let providerSel = null;
@@ -42,19 +42,19 @@ let lastProvider = null;   // 判断「是否真的换了接入方式」
 // buildOverride()/getDisplayName() 就是可用的。chat.js 的首屏 renderHUD()
 // 会在 init() 之前调用 getDisplayName()——若此时 state 还是 null，
 // 会抛 "Cannot read properties of null (reading 'configured')" 并中断首屏初始化。
-state = model.loadState();
-pulledModels = model.loadPulledModels();
+state = llmModel.loadState();
+pulledModels = llmModel.loadPulledModels();
 
 export function isOpen() {
   return !!(backdrop && !backdrop.hidden && backdrop.classList.contains("open"));
 }
 
 export function getDisplayName() {
-  return model.displayName(state, serverConfig);
+  return llmModel.displayName(state, serverConfig);
 }
 
 export function buildOverride() {
-  return model.buildOverride(state, serverConfig);
+  return llmModel.buildOverride(state, serverConfig);
 }
 
 export function close() {
@@ -133,7 +133,7 @@ function buildPanel() {
   baseUrlInput = document.createElement("input");
   baseUrlInput.id = "llm-base-url";
   baseUrlInput.type = "text";
-  baseUrlInput.placeholder = model.DEFAULT_BASE_URLS.ollama;
+  baseUrlInput.placeholder = llmModel.DEFAULT_BASE_URLS.ollama;
   baseUrlInput.addEventListener("input", clearTestResult);
   // 手填过 base_url 打标记，切 provider 时不再自动填充覆盖。
   // 必须在 buildPanel 里绑定：panel 未构建时没人调用它，绑在 init 会被守卫跳过。
@@ -218,7 +218,7 @@ function populateProviders() {
     opt.textContent = text;
     providerSel.appendChild(opt);
   };
-  addOpt("ollama", "🖥️ " + model.PROVIDER_LABELS.ollama);
+  addOpt("ollama", "🖥️ " + llmModel.PROVIDER_LABELS.ollama);
   const presets = (serverConfig && serverConfig.cloud_presets) || {};
   Object.keys(presets).forEach((key) => {
     const p = presets[key];
@@ -226,7 +226,7 @@ function populateProviders() {
   });
   // 全局 provider 不在候选里（如 mock）时仍要显示，避免表单状态丢失
   if (!["ollama"].concat(Object.keys(presets)).includes(state.provider)) {
-    addOpt(state.provider, model.labelOf(state.provider));
+    addOpt(state.provider, llmModel.labelOf(state.provider));
   }
   providerSel.value = state.provider;
   onProviderChange(false);
@@ -247,7 +247,7 @@ async function onProviderChange(autoFetchModels) {
   }
   lastProvider = provider;
 
-  const presetBase = model.defaultBaseUrlFor(provider, serverConfig);
+  const presetBase = llmModel.defaultBaseUrlFor(provider, serverConfig);
   if (!baseUrlInput.dataset.touched) baseUrlInput.value = presetBase;
 
   apiKeyInput.placeholder =
@@ -260,7 +260,7 @@ async function onProviderChange(autoFetchModels) {
     apiKeyInput.value = "";
   }
 
-  const models = model.modelsFor(provider, pulledModels, serverConfig);
+  const models = llmModel.modelsFor(provider, pulledModels, serverConfig);
   const currentModel =
     (state.configured && state.provider === provider && state.model) ||
     (serverConfig && serverConfig.provider === provider && serverConfig.model) || "";
@@ -305,11 +305,11 @@ async function refreshModels(announce) {
     refreshBtnEl.textContent = "⏳ 拉取中…";
   }
   try {
-    const { models: list, is_local } = await api.fetchCloudModels({ provider, base_url, api_key });
+    const { models: list, is_local } = await llmApi.fetchCloudModels({ provider, base_url, api_key });
     // 拉取期间用户可能已切走 provider：复查后再改写候选
     if (!providerSel || providerSel.value !== provider) return;
     pulledModels[provider] = list;
-    model.savePulledModels(pulledModels);
+    llmModel.savePulledModels(pulledModels);
     fillModelOptions(list, typed);
     if (announce) {
       toast("🔄", is_local ? "已拉取本地模型" : "已拉取云端模型", list.length + " 个");
@@ -332,7 +332,7 @@ async function refreshModels(announce) {
 async function refreshOllamaModels(announce) {
   if (!providerSel || providerSel.value !== "ollama") return;
   try {
-    const { models: list, error } = await api.fetchOllamaModels();
+    const { models: list, error } = await llmApi.fetchOllamaModels();
     // 检查只在 fetch 前做是防不住的：回来时用户可能已切到云端，必须复查
     if (!providerSel || providerSel.value !== "ollama") return;
     if (!list.length) {
@@ -341,7 +341,7 @@ async function refreshOllamaModels(announce) {
     }
     const keep = modelSel ? modelSel.value : "";
     pulledModels.ollama = list;
-    model.savePulledModels(pulledModels);
+    llmModel.savePulledModels(pulledModels);
     modelListEl.innerHTML = "";
     list.forEach((m) => {
       const opt = document.createElement("option");
@@ -379,7 +379,7 @@ async function runTest() {
   testResultEl.textContent = "";
   testResultEl.classList.remove("ok", "fail");
   try {
-    const data = await api.testConnection(payload);
+    const data = await llmApi.testConnection(payload);
     if (data.ok) {
       testResultEl.textContent = "✅ 连通成功：" + (data.detail || "ok");
       testResultEl.classList.add("ok");
@@ -395,7 +395,7 @@ async function runTest() {
 
 async function saveConfig() {
   const form = collectForm();
-  const problem = model.validateForm(form);
+  const problem = llmModel.validateForm(form);
   if (problem) {
     toast("⚠️", problem);
     return;
@@ -407,7 +407,7 @@ async function saveConfig() {
     saveBtn.textContent = "⏳ 应用中…";
   }
   try {
-    const data = await api.switchModel(form);
+    const data = await llmApi.switchModel(form);
     if (data && data.ok) {
       state = Object.assign({}, state, {
         configured: true,
@@ -416,7 +416,7 @@ async function saveConfig() {
         base_url: form.base_url,
         api_key: form.api_key, // 浏览器副本；后端同时写入本机 .env（重启不丢）
       });
-      model.saveState(state);
+      llmModel.saveState(state);
       close();
       emitChanged();
       toast("🤖", "已切换模型（全局+QQ生效）", getDisplayName());
@@ -435,8 +435,8 @@ async function saveConfig() {
 }
 
 function resetOverride() {
-  state = Object.assign({}, model.DEFAULT_LLM_STATE);
-  model.saveState(state);
+  state = Object.assign({}, llmModel.DEFAULT_LLM_STATE);
+  llmModel.saveState(state);
   close();
   emitChanged();
   toast("♻️", "已恢复默认", serverConfig ? getDisplayName() : "全局配置");
@@ -479,7 +479,7 @@ export async function init() {
   if (initialized) return;
   initialized = true;
   // 状态与模型缓存已在模块求值时同步恢复（见文件上方说明），这里只拉网络配置。
-  serverConfig = await api.fetchServerConfig();
+  serverConfig = await llmApi.fetchServerConfig();
   const btn = document.getElementById("btn-llm");
   if (btn) btn.addEventListener("click", toggle);
   // 首屏让 chat.js 刷新 HUD（此时 serverConfig 已就绪）

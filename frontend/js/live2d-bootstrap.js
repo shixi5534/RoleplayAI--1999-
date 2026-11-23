@@ -2,9 +2,9 @@
  * 独立为外部文件以符合 CSP script-src 'self'（禁止内联脚本）。
  */
 (function () {
-  var loading = document.getElementById("live2d-loading");
-  var statusEl = document.getElementById("live2d-status");
-  var fallbackTimer = setTimeout(function () {
+  const loading = document.getElementById("live2d-loading");
+  const statusEl = document.getElementById("live2d-status");
+  let fallbackTimer = setTimeout(function () {
     if (!loading || !statusEl) return;
     loading.classList.add("hidden");
     if (statusEl.hidden) {
@@ -33,7 +33,7 @@
   }
 
   window.addEventListener("live2d:init-done", function (ev) {
-    var d = ev.detail || {};
+    const d = ev.detail || {};
     if (d.ok) {
       clearTimeout(fallbackTimer);
       if (loading) loading.classList.add("hidden");

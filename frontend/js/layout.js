@@ -7,17 +7,17 @@
    3) 拖拽后 Live2D 自动重算:依赖 js/live2d.js 的 ResizeObserver(阶段1)
    4) 所有 localStorage 访问都包 try/catch(隐私模式下不抛错)
    5) HUD 折叠只给容器加 class,不动内部 .hud-chip 结构
-      (js/chat.js 的 closest(".hud-chip") 依赖该结构)
+      (js/domains/chat 的 closest(".hud-chip") 依赖该结构)
    ============================================================ */
 (function (global) {
   "use strict";
-  var doc = global.document;
-  var LS_SPLIT = "roleplay_layout_split";   // 独立 key,不污染 roleplay_ui_state
-  var LS_HUD = "roleplay_layout_hud";
+  const doc = global.document;
+  const LS_SPLIT = "roleplay_layout_split";   // 独立 key,不污染 roleplay_ui_state
+  const LS_HUD = "roleplay_layout_hud";
 
-  var MIN_PCT = 24;   // 舞台最小宽度占比
-  var MAX_PCT = 72;   // 舞台最大宽度占比
-  var DEFAULT_PCT = 38;
+  const MIN_PCT = 24;   // 舞台最小宽度占比
+  const MAX_PCT = 72;   // 舞台最大宽度占比
+  const DEFAULT_PCT = 38;
 
   function ready(fn) {
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", fn);
@@ -36,12 +36,12 @@
 
   /* ── 1. 舞台 / 聊天 分栏可拖拽 ───────────────────────────── */
   function initSplitter() {
-    var app = doc.getElementById("app");
-    var sp = doc.getElementById("splitter");
+    const app = doc.getElementById("app");
+    const sp = doc.getElementById("splitter");
     if (!app || !sp) return;
 
     function applySplit(pct) {
-      var v = parseFloat(pct);
+      const v = parseFloat(pct);
       if (!isFinite(v)) return;
       if (v < MIN_PCT) v = MIN_PCT;
       if (v > MAX_PCT) v = MAX_PCT;
@@ -49,10 +49,10 @@
     }
 
     // 恢复上次比例
-    var saved = lsGet(LS_SPLIT);
+    const saved = lsGet(LS_SPLIT);
     if (saved !== null && saved !== "") applySplit(saved);
 
-    var dragging = false;
+    const dragging = false;
     function onDown(e) {
       dragging = true;
       sp.classList.add("dragging");
@@ -64,7 +64,7 @@
     }
     function onMove(e) {
       if (!dragging) return;
-      var r = app.getBoundingClientRect();
+      const r = app.getBoundingClientRect();
       if (!r.width) return;
       applySplit(((e.clientX - r.left) / r.width) * 100);
     }
@@ -73,7 +73,7 @@
       dragging = false;
       sp.classList.remove("dragging");
       doc.body.classList.remove("splitting");
-      var cur = app.style.getPropertyValue("--stage-w");
+      const cur = app.style.getPropertyValue("--stage-w");
       if (cur) lsSet(LS_SPLIT, parseFloat(cur));
     }
 
@@ -90,7 +90,7 @@
 
     // 键盘可达性:左右方向键微调
     sp.addEventListener("keydown", function (e) {
-      var cur = parseFloat(app.style.getPropertyValue("--stage-w")) || DEFAULT_PCT;
+      const cur = parseFloat(app.style.getPropertyValue("--stage-w")) || DEFAULT_PCT;
       if (e.key === "ArrowLeft") { applySplit(cur - 2); e.preventDefault(); }
       else if (e.key === "ArrowRight") { applySplit(cur + 2); e.preventDefault(); }
     });
@@ -98,11 +98,11 @@
 
   /* ── 2. HUD 变量面板可折叠 ─────────────────────────────── */
   function initHud() {
-    var hud = doc.getElementById("stage-hud");
-    var btn = doc.getElementById("hud-toggle");
+    const hud = doc.getElementById("stage-hud");
+    const btn = doc.getElementById("hud-toggle");
     if (!hud || !btn) return;
 
-    var collapsed = lsGet(LS_HUD) === "1";
+    const collapsed = lsGet(LS_HUD) === "1";
     function apply() {
       hud.classList.toggle("hud-collapsed", collapsed);
       btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
@@ -120,8 +120,8 @@
 
   /* ── 3. 窄屏侧边抽屉 ───────────────────────────────────── */
   function initDrawer() {
-    var btn = doc.getElementById("btn-menu");
-    var nav = doc.getElementById("topbar-nav");
+    const btn = doc.getElementById("btn-menu");
+    const nav = doc.getElementById("topbar-nav");
     if (!btn || !nav) return;
 
     function setOpen(open) {
@@ -136,12 +136,12 @@
 
     // 点击抽屉内任一按钮后自动收起(保持原有按钮行为不变)
     nav.addEventListener("click", function (e) {
-      var t = e.target;
+      const t = e.target;
       if (t && t.closest && t.closest("button")) setOpen(false);
     });
 
-    // Esc 关闭。注意:knowledge.js 以 capture 方式监听 Esc 并 stopPropagation,
-    // 因此弹层打开时 Esc 只关弹层,不会误关抽屉——层级符合预期。
+    // Esc 关闭。注意:知识库域(domains/knowledge)以 capture 方式监听 Esc 并
+    // stopPropagation,因此弹层打开时 Esc 只关弹层,不会误关抽屉——层级符合预期。
     doc.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && doc.body.classList.contains("drawer-open")) setOpen(false);
     });

@@ -4,8 +4,8 @@
  * 定位：桌面宠物是网页版的附属形态。本文件只做「拼装」——
  *   Spine 渲染/待机调度/点击互动/情绪表情  → 复用 window.RoleplaySpine（spine.js）
  *   动作库与意图事件                        → 复用 window.RoleplayPetCore（shared/pet-core.js）
- *   对话 SSE 核心                            → 复用 window.RoleplayChat（chat.js，宠物模式仅暴露 API）
- *   语音 输入/输出                            → 复用 window.RoleplayVoice（voice.js）
+ *   对话 SSE 核心                            → 复用 window.RoleplayChat（domains/chat，宠物模式仅暴露 API）
+ *   语音 输入/输出                            → 复用 window.RoleplayVoice（domains/voice）
  *   Electron 窗口能力（hover/移动/快捷键/截图）→ 经 preload 注入的 window.petApi
  *
  * petApi 不存在（普通浏览器打开本页）时自动降级为「网页内嵌预览模式」。
@@ -1398,7 +1398,7 @@
       html = card("呈现（Spine 人偶）",
         row("骨骼动画", `<select id="set-spine-model">${spineModels.map((m) =>
           `<option value="${m.id}"${m.id === state.spine_model ? " selected" : ""}>${esc(m.name)}</option>`).join("")}</select>`) +
-        row("渲染器", `<span class="hintline" style="margin:0">Spine（已锁定）</span>`) +
+        row("渲染器", `<span class="hintline hintline-flush">Spine（已锁定）</span>`) +
         rangeRow("缩放", "set-zoom", 0.5, 2, 0.05, state.zoom)
       );
     } else if (tab === "chat") {
@@ -1451,7 +1451,7 @@
             <option value="floating"${(pet.alwaysOnTopLevel || "floating") === "floating" ? " selected" : ""}>普通置顶</option>
             <option value="screen-saver"${pet.alwaysOnTopLevel === "screen-saver" ? " selected" : ""}>压全屏</option>
           </select>` : "") +
-        row("漫步频率(秒)", api ? `<input type="text" id="set-walk-range" value="${esc(walkMin + "-" + walkMax)}" style="width:90px" />` : "") +
+        row("漫步频率(秒)", api ? `<input type="text" id="set-walk-range" value="${esc(walkMin + "-" + walkMax)}" class="input-narrow" />` : "") +
         row("跟随光标", api ? `<select id="set-follow">
             <option value="off"${(pet.followMode || "off") === "off" ? " selected" : ""}>关闭</option>
             <option value="cursor"${pet.followMode === "cursor" ? " selected" : ""}>跟随光标</option>
@@ -1459,13 +1459,13 @@
       );
       html += card("摆位（P1-7 多屏）",
         row("显示器", api ? `<select id="set-display"><option value="">加载中…</option></select>` : "") +
-        row("重置位置", api ? `<button type="button" id="set-reset-pos" class="navbtn ghost" style="height:28px">回到默认位置</button>` : "")
+        row("重置位置", api ? `<button type="button" id="set-reset-pos" class="navbtn ghost navbtn-compact">回到默认位置</button>` : "")
       );
       html += card("修饰态",
         row("勿扰", `<input type="checkbox" id="set-dnd"${state.dnd ? " checked" : ""} />`) +
         row("勿扰 30 分钟自动解除", `<input type="checkbox" id="set-dnd-auto"${state.dnd_auto_release ? " checked" : ""} />`) +
         row("锁位", `<input type="checkbox" id="set-locked"${state.locked ? " checked" : ""} />`) +
-        row("重看引导", `<button type="button" id="set-reonboard" class="navbtn ghost" style="height:28px">播放引导</button>`)
+        row("重看引导", `<button type="button" id="set-reonboard" class="navbtn ghost navbtn-compact">播放引导</button>`)
       );
       if (!api) html = `<div class="hintline">桌面端能力仅在 Electron 壳中可用（浏览器预览模式）。</div>` + html;
     }

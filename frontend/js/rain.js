@@ -6,14 +6,14 @@
 (function () {
   "use strict";
   try {
-    var rain = document.getElementById("rain-layer");
+    const rain = document.getElementById("rain-layer");
     if (!rain) return;
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-    var N = 18;
-    var frag = document.createDocumentFragment();
-    for (var i = 0; i < N; i++) {
-      var drop = document.createElement("i");
+    const N = 18;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < N; i++) {
+      const drop = document.createElement("i");
       drop.style.left = (Math.random() * 100).toFixed(1) + "%";
       drop.style.animationDuration = (4 + Math.random() * 5).toFixed(1) + "s";
       drop.style.animationDelay = (-Math.random() * 8).toFixed(1) + "s";

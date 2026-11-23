@@ -1,7 +1,7 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN" class="no-js">
 <head>
-<meta charset="UTF-8" />
+<meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>开匣 · 无名者 — RoleplayAI 标本档案</title>
 <meta name="description" content="RoleplayAI · 无名者：把「角色脑」（RAG 检索 + 情感编排 + Character Card V2 人设）与 Live2D 表现层用 Clean Architecture 重新组装的静态标本档案。" />
@@ -1154,6 +1154,18 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
   .boot,.rule-line{animation:none!important;opacity:1!important;transform:none!important}
   .lamp,.lamp-2{display:none}
 }
+
+/* ── 19. 版式微调（原内联 style，改为 class） ─────────────────────── */
+.u-static{position:static}
+.u-mt-14{margin-top:14px}
+.u-mt-28{margin-top:28px}
+.u-mt-30{margin-top:30px}
+.u-mt-34{margin-top:34px}
+.u-mb-12{margin-bottom:12px}
+.u-mb-14{margin-bottom:14px}
+.u-fs-12{font-size:12px}
+.u-cursor-default{cursor:default}
+.u-brass-hair{border-color:var(--brass-hair)}
 </style>
 </head>
 
@@ -1368,7 +1380,7 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
         </div>
 
         <div>
-          <article class="pin-readout reveal d2" style="position:static">
+          <article class="pin-readout reveal d2 u-static">
             <div class="ro-top">
               <span class="ro-cn">无名者</span>
               <span class="ro-en">Ms. Stranger</span>
@@ -1388,8 +1400,8 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
             </dl>
           </article>
 
-          <div class="reveal d3" style="margin-top:34px">
-            <div class="eyebrow" style="margin-bottom:14px"><span>每轮置底注入 · 防角色漂移</span></div>
+          <div class="reveal d3 u-mt-34">
+            <div class="eyebrow u-mb-14"><span>每轮置底注入 · 防角色漂移</span></div>
             <ul class="promise">
               <li><span class="mk">1</span><span class="px">用轻描淡写和黑色幽默缓冲沉重话题</span></li>
               <li><span class="mk">2</span><span class="px">对身份持续迷惘，但拒绝被过去定义</span></li>
@@ -1399,25 +1411,25 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
             </ul>
           </div>
 
-          <div class="reveal d4" style="margin-top:34px">
-            <div class="eyebrow" style="margin-bottom:14px"><span>结构化规则 · 条件触发</span></div>
-            <div class="clips" style="border-color:var(--brass-hair)">
-              <div class="clip" style="cursor:default">
+          <div class="reveal d4 u-mt-34">
+            <div class="eyebrow u-mb-14"><span>结构化规则 · 条件触发</span></div>
+            <div class="clips u-brass-hair">
+              <div class="clip u-cursor-default">
                 <span class="clip-id">P10</span>
                 <span class="clip-tx">被问「你是谁」——先列出用过的名字，再落回「现在，这里只有无名者」</span>
                 <span class="clip-dur">identity</span>
               </div>
-              <div class="clip" style="cursor:default">
+              <div class="clip u-cursor-default">
                 <span class="clip-id">P20</span>
                 <span class="clip-tx">被追问是不是 AI、模型、程序——绝不承认，用角色口吻岔开</span>
                 <span class="clip-dur">identity</span>
               </div>
-              <div class="clip" style="cursor:default">
+              <div class="clip u-cursor-default">
                 <span class="clip-id">P15</span>
                 <span class="clip-tx">谈到重大罪行与创伤——可以承认事实，但不在一轮里把苦痛讲完</span>
                 <span class="clip-dur">tone</span>
               </div>
-              <div class="clip" style="cursor:default">
+              <div class="clip u-cursor-default">
                 <span class="clip-id">P12</span>
                 <span class="clip-tx">对方正难过 / 害怕 / 不安——白骑士冲动冒出来，嘴上轻描淡写</span>
                 <span class="clip-dur">emotion</span>
@@ -1591,7 +1603,7 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
         </div>
 
         <div class="reveal d2">
-          <div class="eyebrow" style="margin-bottom:12px"><span>原声切片 · 点击播放</span></div>
+          <div class="eyebrow u-mb-12"><span>原声切片 · 点击播放</span></div>
           <div class="clips" id="clips"></div>
         </div>
       </div>
@@ -1630,7 +1642,7 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
             <div class="gs"><dt>别名索引 ALIASES</dt><dd>8968</dd></div>
             <div class="gs"><dt>规范术语 TERMS</dt><dd>54<span>条</span></dd></div>
           </dl>
-          <ul class="promise" style="margin-top:28px">
+          <ul class="promise u-mt-28">
             <li><span class="mk">◆</span><span class="px"><b>混合检索</b> — 向量召回与 BM25 关键词命中互为兜底，专有名词不会因为「语义相似」被抹平。</span></li>
             <li><span class="mk">◆</span><span class="px"><b>别名归一</b> — 中英双名、别称、误写统一到同一实体；<code>Ms. Stranger</code> 与「无名者」指向同一个人。</span></li>
             <li><span class="mk">◆</span><span class="px"><b>证据可追</b> — 每条关系都挂着来源文档与切片哈希，可以被核对，而不是被相信。</span></li>
@@ -1687,7 +1699,7 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
             <li><span class="mk">3</span><span class="px"><b>实时清单</b> — 本地模式直接拉取本机已装模型；拉取失败回落默认清单，不阻塞界面。</span></li>
             <li><span class="mk">4</span><span class="px"><b>零改动换脑</b> — LLM / 向量库 / 情感 / 语音都是端口与适配器，换实现不动业务代码。</span></li>
           </ul>
-          <div class="terminal" style="margin-top:30px">
+          <div class="terminal u-mt-30">
             <div class="term-head"><span class="lbl">.env</span><span class="dots"><i></i><i></i><i></i></span></div>
             <div class="term-body"><pre><span class="c"># 默认 mock provider，无需任何 Key 即可运行</span>
 <span class="s">ROLEPLAY_LLM_PROVIDER</span>=deepseek
@@ -1793,7 +1805,7 @@ body[data-route="local"] .blade .lever{transform:rotate(-38deg)}
             <li><span>剧情语料</span>plot_corpus_wu_ming_zhe</li>
             <li><span>图谱</span>plot_graph_wu_ming_zhe</li>
           </ul>
-          <p class="colo-p" style="margin-top:14px;font-size:12px">
+          <p class="colo-p u-mt-14 u-fs-12">
             角色与语音素材版权归《重返未来：1999》原权利方所有；本页为工程与设计展示，非官方页面。
           </p>
         </div>

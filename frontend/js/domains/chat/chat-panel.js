@@ -28,7 +28,7 @@ import {
 } from "./chat-hud.js";
 import { bindShortcuts } from "./chat-shortcuts.js";
 import { createSender } from "./chat-send.js";
-import * as charPanel from "./character-panel.js";
+import * as characterPanel from "./character-panel.js";
 
 let dom = null;
 let helpBackdrop = null;
@@ -102,7 +102,34 @@ function updateModelTabs() {
   document.querySelectorAll(".model-tab").forEach((t) => {
     const sel = t.getAttribute("data-model") === cur;
     t.setAttribute("aria-selected", sel ? "true" : "false");
+    // roving tabindex：只有选中项可 Tab 聚焦，其余用方向键进入
+    t.setAttribute("tabindex", sel ? "0" : "-1");
     t.classList.toggle("active", sel);
+  });
+}
+
+/**
+ * 让 role=tab 真正可用：方向键在 tabs 间移动并激活，Home/End 跳首尾。
+ * 只声明 role=tab / aria-selected 而没有键盘导航，屏幕阅读器会进入一个
+ * 「按了方向键也不动」的坏状态，比不声明 role 更糟。
+ */
+function bindModelTabKeys() {
+  const list = document.querySelector(".model-tabs");
+  if (!list) return;
+  list.addEventListener("keydown", (e) => {
+    const tabs = Array.from(list.querySelectorAll(".model-tab"));
+    if (tabs.length === 0) return;
+    const i = tabs.indexOf(document.activeElement);
+    if (i === -1) return;
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next === -1) return;
+    e.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
   });
 }
 
@@ -244,6 +271,7 @@ function bindChatPage() {
   document.querySelectorAll(".model-tab").forEach((t) => {
     t.addEventListener("click", () => switchModel(t.getAttribute("data-model")));
   });
+  bindModelTabKeys();
 
   // Live2D 反向事件：拖拽/切换后把状态同步回 store + HUD
   bindLive2DSync(getModels, getLLMDisplayName);
@@ -281,7 +309,7 @@ function bindChatPage() {
       const V = Voice();
       if (V) {
         const vs = voiceStore.get();
-        if (vs.voice_enabled) V.speak(ttsText, { character_id: charPanel.getActiveId() || "" });
+        if (vs.voice_enabled) V.speak(ttsText, { character_id: characterPanel.getActiveId() || "" });
       }
     }
   });
@@ -297,8 +325,8 @@ function bindChatPage() {
     adjust: hudCtl.adjust,
     toggleModel: hudCtl.toggleModel,
     toggleTheme: hudCtl.toggleTheme,
-    charToggle: charPanel.togglePanel,
-    charIsOpen: charPanel.isOpen,
+    charToggle: characterPanel.togglePanel,
+    charIsOpen: characterPanel.isOpen,
     llmIsOpen: () => {
       const L = LLM();
       return !!(L && typeof L.isOpen === "function" && L.isOpen());
@@ -371,10 +399,10 @@ export async function init() {
       }
       return null;
     },
-    charActiveId: () => charPanel.getActiveId(),
+    charActiveId: () => characterPanel.getActiveId(),
   });
 
-  charPanel.init();
+  characterPanel.init();
 
   if (petMode) return; // 宠物页：不做页面级绑定
 
@@ -382,7 +410,7 @@ export async function init() {
 
   // 首屏初始化
   applyThemeOnBoot(getModels, getLLMDisplayName);
-  charPanel.bootstrap();
+  characterPanel.bootstrap();
   restoreHistory();
   initLive2D();
 
@@ -404,7 +432,7 @@ export function debugState() {
     sessionId: getSessionId(),
     hasDom: !!dom,
     ui: uiStore.get(),
-    character: charPanel.debugState(),
+    character: characterPanel.debugState(),
   };
 }
 

@@ -23,11 +23,11 @@ import { createRecorder, isRecordingSupported } from "./voice-recorder.js";
 import { createPlayer } from "./voice-player.js";
 import { createVoiceSwitch } from "./voice-switch.js";
 import { createVoiceStatus } from "./voice-status.js";
-import * as api from "./voice-api.js";
+import * as voiceApi from "./voice-api.js";
 
 let micBtn = null;
 let voicePanelBtn = null;
-let voicePanel = null;
+let voicePanelEl = null;
 let initialized = false;
 let recorder = null;
 let player = null;
@@ -53,7 +53,7 @@ async function handleClip(chunks) {
   toast("⏳", "识别中…");
   let text;
   try {
-    text = await api.stt(chunks);
+    text = await voiceApi.stt(chunks);
   } catch (e) {
     toast("⚠️", "语音识别失败", e.message);
     console.error("[voice] STT error:", e);
@@ -84,7 +84,7 @@ async function handleClip(chunks) {
 
 function buildVoicePanel() {
   if (document.getElementById("voice-panel")) {
-    voicePanel = document.getElementById("voice-panel");
+    voicePanelEl = document.getElementById("voice-panel");
     return;
   }
 
@@ -178,14 +178,14 @@ function buildVoicePanel() {
   status.refresh().catch(() => {});
   status.start();
 
-  voicePanel = panel;
+  voicePanelEl = panel;
 }
 
 export function toggleVoicePanel(force) {
-  if (!voicePanel) buildVoicePanel();
-  if (!voicePanel) return;
-  const show = force != null ? force : voicePanel.hidden;
-  voicePanel.hidden = !show;
+  if (!voicePanelEl) buildVoicePanel();
+  if (!voicePanelEl) return;
+  const show = force != null ? force : voicePanelEl.hidden;
+  voicePanelEl.hidden = !show;
   // 每次打开都立刻刷一次：用户点开面板的动机通常是"刚才怎么没声音"，
   // 此时最需要的是**当下**的队列/耗时，而不是 5 秒前的轮询结果。
   if (show && voiceStatus) {
@@ -267,7 +267,9 @@ export function init() {
   // 必须显式区分，否则等于给宠物页引入新元素。
   if (voicePanelBtn) buildVoicePanel();
 
-  console.log("[voice] 语音模块已初始化");
+  // 初始化完成是可观测状态，用 debug 级别而非 log：默认不打扰控制台，
+  // 需要时开 DevTools 的 Verbose 即可看到。
+  console.debug("[voice] 语音模块已初始化");
 }
 
 /** 供测试/调试。 */

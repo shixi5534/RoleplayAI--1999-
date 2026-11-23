@@ -3,13 +3,12 @@
  *
  * ## 为什么需要它
  *
- * pet.html 的脚本顺序是 voice.js → chat.js → spine.js → pet-voice.js →
- * pet-subtitle.js → pet.js。其中 voice.js 排在 pet.js **之前**，
- * 而 pet.js 在**模块顶层**就写了 `window.RoleplayPet = { onVoiceInput }`，
- * 依赖 voice.js 里那句 `window.RoleplayPet.onVoiceInput(text)` 能找到它。
- *
- * 模块化后模块一律**在所有经典脚本之后**执行（实测见 probe-order.mjs），
- * 于是「voice 域 → RoleplayPet」这条边必须改成事件：
+ * pet.html 的脚本顺序是 domains/voice/index.js → pet-voice-bridge.js →
+ * domains/chat/index.js → spine.js → pet-voice.js → pet-subtitle.js → pet.js。
+ * 语音域模块排在 pet.js **之前**，而 pet.js 在**模块顶层**就写了
+ * `window.RoleplayPet = { onVoiceInput }`。模块化后模块一律**在所有经典脚本
+ * 之后**执行（实测见 probe-order.mjs），于是「voice 域 → RoleplayPet」
+ * 这条边必须改成事件：
  *   voice 域广播 voice:stt-result
  *   本桥接订阅后调用 window.RoleplayPet.onVoiceInput(text)
  *
@@ -22,8 +21,8 @@
  *   2. 语义上这是「两个域的适配器」，不属于语音域也不属于宠物域，
  *      单独成文件后将来任一侧模块化都可独立删除。
  *
- * 行为等价性：语音域只在识别成功且文本非空时广播，因此这里等价于原
- * voice.js:252 的 `if (window.RoleplayPet && typeof onVoiceInput === "function")`
+ * 行为等价性：语音域只在识别成功且文本非空时广播，因此这里等价于模块化前
+ * 语音脚本里那句 `if (window.RoleplayPet && typeof onVoiceInput === "function")`
  * ——原实现有 typeof 守卫，这里也保留。
  *
  * 加载方式：appended by index.html / pet.html 的 <script>（经典，非 module），
@@ -46,16 +45,16 @@
   }
 
   ready(function () {
-    var bus = window.RoleplayEvents;
+    const bus = window.RoleplayEvents;
     if (!bus || typeof bus.on !== "function") {
       // 事件总线未暴露：说明语音模块没加载成功。
       // 此时不做任何事即可（宠物页语音输入本就依赖语音模块）。
       return;
     }
     bus.on("voice:stt-result", function (payload) {
-      var text = payload && payload.text;
+      const text = payload && payload.text;
       if (!text) return;
-      var pet = window.RoleplayPet;
+      const pet = window.RoleplayPet;
       if (pet && typeof pet.onVoiceInput === "function") {
         pet.onVoiceInput(text);
       }

@@ -150,11 +150,7 @@
   function ensureCard() {
     if (cardEl) return cardEl;
     cardEl = document.createElement("div");
-    cardEl.style.cssText =
-      "position:fixed;z-index:9999;display:none;max-width:260px;" +
-      "background:rgba(16,22,28,0.96);border:1px solid rgba(201,168,106,0.28);" +
-      "border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.6;" +
-      "color:#e8e2d4;box-shadow:0 10px 32px rgba(0,0,0,0.55);font-family:Georgia,'Songti SC',serif;";
+    cardEl.className = "desktop-pet-card";
     document.body.appendChild(cardEl);
     return cardEl;
   }
@@ -166,17 +162,17 @@
         const r = await fetch(base + "/state");
         const s = await r.json();
         card.innerHTML =
-          "<div style='color:#c9a86a;letter-spacing:0.2em;margin-bottom:4px'>无名者 · 桌面宠物</div>" +
+          "<div class='dpc-title'>无名者 · 桌面宠物</div>" +
           "<div>● 运行中（v" + (s.version || "0.1.0") + "）</div>" +
-          "<div style='color:#9a968a'>" + escText(s.hint || "") + "</div>";
+          "<div class='dpc-hint'>" + escText(s.hint || "") + "</div>";
       } catch (_) {
         card.innerHTML = "运行中";
       }
     } else {
       card.innerHTML =
-        "<div style='color:#c9a86a;letter-spacing:0.2em;margin-bottom:4px'>无名者 · 桌面宠物</div>" +
-        "<div style='color:#c96a6a'>● 未运行</div>" +
-        "<div style='color:#9a968a'>点击按钮唤起；未安装请先运行 desktop 目录（npm start / 安装包）。</div>";
+        "<div class='dpc-title'>无名者 · 桌面宠物</div>" +
+        "<div class='dpc-off'>● 未运行</div>" +
+        "<div class='dpc-hint'>点击按钮唤起；未安装请先运行 desktop 目录（npm start / 安装包）。</div>";
     }
     const r = btn.getBoundingClientRect();
     card.style.display = "block";

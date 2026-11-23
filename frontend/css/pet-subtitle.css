@@ -70,7 +70,9 @@
 #pet-subtitle::before {
   content: "";
   position: absolute;
-  top: 2px; left: 10px; right: 10px;
+  top: 2px;
+  left: 10px;
+  right: 10px;
   height: 1px;
   background: linear-gradient(90deg, transparent,
     rgba(201, 168, 106, 0.5) 18%, rgba(201, 168, 106, 0.5) 82%, transparent);
@@ -133,8 +135,14 @@
   background: #3a2d1c;
 }
 /* 徽章上的当前语言高亮点 */
-#pet-lang-badge b { color: #f2ead6; font-weight: 600; }
-#pet-lang-badge i { font-style: normal; opacity: 0.55; }
+#pet-lang-badge b {
+  color: #f2ead6;
+  font-weight: 600;
+}
+#pet-lang-badge i {
+  font-style: normal;
+  opacity: 0.55;
+}
 
 /* Live2D 位置锁定按钮（聊天页舞台右上角，与语言徽章并排）：
    锁定后拖拽禁用、双击不重置——连续点击角色不再误触复位 */

@@ -15,7 +15,7 @@
  *   stopSpeaking() 走 pause 路径**不**触发 tts:finished —— 否则会被误判"说完了"。
  */
 
-import * as api from "./voice-api.js";
+import * as voiceApi from "./voice-api.js";
 
 export function createPlayer(deps = {}) {
   const {
@@ -63,7 +63,7 @@ export function createPlayer(deps = {}) {
     const characterId = opts.character_id || getCharacterId();
 
     try {
-      const { url } = await api.tts({
+      const { url } = await voiceApi.tts({
         text,
         voice_id: voiceId,
         speed,

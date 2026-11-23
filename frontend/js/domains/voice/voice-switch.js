@@ -20,7 +20,7 @@
 import { toast } from "../../ui/toast.js";
 import { emit } from "../../core/events.js";
 import { voiceRuntimeStore } from "../../core/state.js";
-import * as api from "./voice-api.js";
+import * as voiceApi from "./voice-api.js";
 
 /**
  * 建语音方案切换控件。
@@ -139,7 +139,7 @@ export function createVoiceSwitch({ mount, notify = toast }) {
         // 方案自带引擎时一并下发，避免后端出现「方案 A + 引擎 B」的矛盾组合
         if (plan && plan.engine) payload.engine = plan.engine;
       }
-      const res = await api.putRuntime(payload);
+      const res = await voiceApi.putRuntime(payload);
       // 用后端返回值作为真相，而不是假设成功（后端会回写 effective 值）
       voiceRuntimeStore.set({
         engine: (res && res.engine) || "",
@@ -164,7 +164,7 @@ export function createVoiceSwitch({ mount, notify = toast }) {
   sel.addEventListener("change", applyChange);
 
   async function refresh() {
-    caps = await api.capabilities();
+    caps = await voiceApi.capabilities();
     if (!caps) {
       sel.innerHTML = "";
       sel.disabled = true;
@@ -176,7 +176,7 @@ export function createVoiceSwitch({ mount, notify = toast }) {
     }
     // 把后端真实运行时灌进 store，控件才有正确初值
     try {
-      const rt = await api.getRuntime();
+      const rt = await voiceApi.getRuntime();
       if (rt) {
         voiceRuntimeStore.set({
           engine: rt.engine || "",

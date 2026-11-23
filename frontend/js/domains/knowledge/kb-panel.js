@@ -15,8 +15,8 @@
 
 import { byId, fmtSize } from "../../core/dom.js";
 import { toast } from "../../ui/toast.js";
-import * as api from "./kb-api.js";
-import * as R from "./kb-render.js";
+import * as kbApi from "./kb-api.js";
+import * as kbRender from "./kb-render.js";
 import { knowledgeStore } from "../../core/state.js";
 import { emit } from "../../core/events.js";
 
@@ -78,7 +78,7 @@ function closeChunksPanel() {
 
 async function loadNamespaces() {
   try {
-    const data = await api.getStats();
+    const data = await kbApi.getStats();
     const counts = (data && data.counts) || {};
     const sel = els.nsSel;
     const prev = knowledgeStore.pick("namespace") || "docs";
@@ -89,7 +89,7 @@ async function loadNamespaces() {
     namespaces.forEach((ns) => {
       const opt = document.createElement("option");
       opt.value = ns;
-      opt.textContent = R.nsLabel(ns, counts);
+      opt.textContent = kbRender.nsLabel(ns, counts);
       sel.appendChild(opt);
     });
     // 恢复上次选择（若仍存在）
@@ -105,10 +105,10 @@ async function loadNamespaces() {
 async function loadDocuments() {
   const mySeq = ++reqSeq;
   try {
-    const data = await api.getDocuments(knowledgeStore.pick("namespace"));
+    const data = await kbApi.getDocuments(knowledgeStore.pick("namespace"));
     if (mySeq !== reqSeq) return; // 已有更新的请求，丢弃本次
     const docs = (data && data.documents) || [];
-    R.renderDocList(els.docList, docs, { onPreview: openChunksForDoc, onDelete: deleteDoc });
+    kbRender.renderDocList(els.docList, docs, { onPreview: openChunksForDoc, onDelete: deleteDoc });
     els.count.textContent = `共 ${docs.length} 篇`;
   } catch (e) {
     if (mySeq !== reqSeq) return;
@@ -122,9 +122,9 @@ async function openChunksForDoc(doc) {
   openChunksPanel(doc);
   const mySeq = ++reqSeq;
   try {
-    const data = await api.getChunks(knowledgeStore.pick("namespace"), doc.doc_id);
+    const data = await kbApi.getChunks(knowledgeStore.pick("namespace"), doc.doc_id);
     if (mySeq !== reqSeq) return;
-    R.renderChunks(els.chunksList, (data && data.chunks) || []);
+    kbRender.renderChunks(els.chunksList, (data && data.chunks) || []);
   } catch (e) {
     if (mySeq !== reqSeq) return;
     els.chunksList.innerHTML = "";
@@ -139,7 +139,7 @@ async function deleteDoc(doc) {
   const title = doc.doc_id === "legacy" ? "历史数据（无 doc_id 的存量条目）" : doc.title;
   if (!window.confirm(`确定删除「${title}」吗？将移除 ${doc.chunk_count} 个知识块，不可恢复。`)) return;
   try {
-    const r = await api.deleteDocument(doc.doc_id, knowledgeStore.pick("namespace"));
+    const r = await kbApi.deleteDocument(doc.doc_id, knowledgeStore.pick("namespace"));
     toast("🗑️", "已删除", `${(r && r.removed) || 0} 块`);
     loadDocuments();
     loadNamespaces();
@@ -163,7 +163,7 @@ async function uploadOne(file) {
   els.uploadFill.style.width = "0%";
   setUploadMsg("", "");
   try {
-    const stored = await api.upload(file, knowledgeStore.pick("namespace"), (pct) => {
+    const stored = await kbApi.upload(file, knowledgeStore.pick("namespace"), (pct) => {
       els.uploadFill.style.width = pct + "%";
     });
     els.uploadFill.style.width = "100%";
@@ -182,7 +182,7 @@ async function handleFiles(files) {
   const list = Array.prototype.slice.call(files || []);
   if (!list.length) return;
   if (uploading) return; // 串行队列已在跑，避免并发打乱进度条
-  const bad = list.filter((f) => !R.validExt(f.name));
+  const bad = list.filter((f) => !kbRender.validExt(f.name));
   if (bad.length) {
     setUploadMsg("不支持的文件类型：" + bad.map((f) => f.name).join("、"), "err");
     return;
@@ -205,12 +205,12 @@ async function doSearch() {
   const topK = els.searchK.value || "3";
   const mySeq = ++reqSeq;
   try {
-    const data = await api.search(q, knowledgeStore.pick("namespace"), topK, true);
+    const data = await kbApi.search(q, knowledgeStore.pick("namespace"), topK, true);
     if (mySeq !== reqSeq) return; // 快速连续检索只渲染最后一次
-    R.renderSearchResults(els.searchResults, (data && data.results) || [], q);
+    kbRender.renderSearchResults(els.searchResults, (data && data.results) || [], q);
   } catch (e) {
     if (mySeq !== reqSeq) return;
-    R.renderErrorCard(els.searchResults, "检索失败：" + e.message);
+    kbRender.renderErrorCard(els.searchResults, "检索失败：" + e.message);
   }
 }
 
@@ -229,7 +229,7 @@ async function doSearch() {
 async function loadChannels() {
   const wrap = els.channelsWrap;
   if (!wrap) return;
-  const res = await api.getChannels();
+  const res = await kbApi.getChannels();
   knowledgeStore.set(
     { channels: res.channels, active_channel: res.active, server_supported: res.supported },
     { silent: true }
@@ -258,7 +258,7 @@ async function loadChannels() {
     });
     sel.value = res.active || (opts[0] && (opts[0].id || opts[0].name)) || "";
     sel.addEventListener("change", async () => {
-      const r = await api.putChannels({ active: sel.value });
+      const r = await kbApi.putChannels({ active: sel.value });
       if (r.supported === false) {
         toast("⚠️", "该功能需升级后端");
         return;
@@ -379,7 +379,7 @@ export function init() {
   bootstrapped = true;
   bindEvents();
 
-  // Esc：知识库弹窗优先于 chat.js 的处理（捕获阶段先于冒泡）
+  // Esc：知识库弹窗优先于聊天域的处理（捕获阶段先于冒泡）
   document.addEventListener(
     "keydown",
     (e) => {

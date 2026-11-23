@@ -1,8 +1,8 @@
 /*
  * voice-center.js —— 声音中心弹层（顶栏「声音」按钮驱动）。
  *
- * 与 voice.js 的分工：
- *   voice.js        输入/输出通道（录音、/voice/tts 播放、自动朗读开关）
+ * 与 domains/voice 的分工：
+ *   domains/voice   输入/输出通道（录音、/voice/tts 播放、自动朗读开关）
  *   本文件          配置与素材管理（角色绑定 / 参数 / 克隆 / 原声库 / 诊断）
  *
  * 设计约束：
@@ -11,7 +11,7 @@
  *      为 false 的项一律渲染成说明文字而不是控件。给一个动了没反应的滑块，
  *      比不给更糟——用户会以为调了有效。
  *   3. 任何合成失败只提示错误，绝不静默改成播放别的声音（那会让人以为克隆成功了）。
- *   4. 全部符号挂 window.RoleplayVoiceCenter，避免与 chat.js / voice.js 冲突。
+ *   4. 全部符号挂 window.RoleplayVoiceCenter，避免与聊天域 / 语音域冲突。
  *
  * 后端约定（src/roleplay/api/voice_center.py）：
  *   GET    /voice/capabilities                    能力/当前方案/限额
@@ -1764,7 +1764,7 @@
     const btn = $("btn-voice-center");
     if (btn) btn.addEventListener("click", () => togglePanel());
 
-    console.log("[voice-center] 声音中心已初始化");
+    console.debug("[voice-center] 声音中心已初始化");
   }
 
   window.RoleplayVoiceCenter = {

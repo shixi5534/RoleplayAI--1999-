@@ -1,7 +1,7 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
+  <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
   <title>RoleplayAI · 无名者</title>
@@ -84,15 +84,18 @@
            这里拆成「刊头行 + 工具行」，且都不带底色。 -->
       <div class="stage-overlay">
         <div class="stage-masthead">
-          <div class="stage-name" id="stage-name">无名者</div>
+          <h1 class="stage-name" id="stage-name">无名者</h1>
           <div class="stage-tag" id="stage-tag">Ms. Stranger · Live2D</div>
         </div>
         <div class="stage-tools">
           <!-- 模型切换 tabs(segmented control) -->
+          <!-- 模型切换 tabs(segmented control)：role=tab 需要配套的 tabpanel 与
+               方向键导航，二者分别在 aria-controls 与 chat-panel.js 的
+               bindModelTabs 里实现，否则屏幕阅读器会进入坏掉的 tab 模式。 -->
           <div class="model-tabs" role="tablist" aria-label="选择模型">
-            <button class="model-tab" type="button" role="tab" data-model="314701" aria-selected="true">无名·初见</button>
-            <button class="model-tab" type="button" role="tab" data-model="314702" aria-selected="false">无名·无尽路</button>
-            <button class="model-tab" type="button" role="tab" data-model="314704" aria-selected="false">无名·沉影探戈</button>
+            <button class="model-tab" type="button" role="tab" id="model-tab-314701" data-model="314701" aria-selected="true" aria-controls="live2d-canvas" tabindex="0">无名·初见</button>
+            <button class="model-tab" type="button" role="tab" id="model-tab-314702" data-model="314702" aria-selected="false" aria-controls="live2d-canvas" tabindex="-1">无名·无尽路</button>
+            <button class="model-tab" type="button" role="tab" id="model-tab-314704" data-model="314704" aria-selected="false" aria-controls="live2d-canvas" tabindex="-1">无名·沉影探戈</button>
           </div>
           <button class="reset-pos-btn" id="reset-pos-btn" type="button" title="重置位置 (F / 双击舞台)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
@@ -156,19 +159,19 @@
 
       <div class="char-list" id="char-list"></div>
 
-      <div style="display:flex; gap:10px; margin: 14px 0 4px;">
-        <button class="clear-btn" id="char-new" type="button" style="margin:0;">
-          <span style="display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建角色</span>
+      <div class="char-toolbar">
+        <button class="clear-btn char-toolbar-btn" id="char-new" type="button">
+          <span class="btn-icon-label"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建角色</span>
         </button>
-        <button class="clear-btn" id="char-web" type="button" style="margin:0;">
-          <span style="display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg>联网入库</span>
+        <button class="clear-btn char-toolbar-btn" id="char-web" type="button">
+          <span class="btn-icon-label"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg>联网入库</span>
         </button>
       </div>
 
       <!-- 新建 / 编辑表单 -->
       <div class="char-form" id="char-form" hidden>
         <div class="char-form-title" id="char-form-title">新建角色</div>
-        <p class="sub" style="margin:0 0 2px;">提示:长文本将自动规范(统一空白/标点;行为准则、性格等支持"1) xx 2) yy"或"一、xx 二、yy"自动转换行列表)。</p>
+        <p class="sub char-form-hint">提示:长文本将自动规范(统一空白/标点;行为准则、性格等支持"1) xx 2) yy"或"一、xx 二、yy"自动转换行列表)。</p>
         <label>名称 *<input id="f-name" type="text" placeholder="角色名" maxlength="48" /></label>
         <label>简介<input id="f-description" type="text" placeholder="一句话简介" maxlength="120" /></label>
         <label>性格特征<textarea id="f-personality" rows="2" placeholder="性格、口头禅;可写多条,如:1) 冷静  2) 果断" maxlength="1000"></textarea></label>
