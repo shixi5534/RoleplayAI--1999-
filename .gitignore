@@ -144,3 +144,12 @@ data/knowledge/_audit/*/l3_answers/_parts/
 /scratch_r12/
 #   本机沙箱 ACL / 权限排障报告（DSH 环境产物，与项目内容无关）
 /_acl-recovery/
+
+# ── 根目录一次性调试产物（2026-11-23 移出跟踪时补充）─────────────────
+#   _ak*：ArkTS/语音调研的抓包与探针文本；_a8_*：Audio8-TTS 源码副本与试音产物；
+#   _probe_*：请求体捕获探针。均为一次性调试残留，本地保留、不入库。
+/_ak*
+/_a8_*
+/_probe_*
+#   前端重构前的手工整目录备份（git 历史已是备份，不再入库）
+/_backup_frontend_*/
