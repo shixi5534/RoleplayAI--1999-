@@ -51,6 +51,15 @@ class PlotGraphChannel(ChannelAdapter):
         lexical_fallback = int(pick(self.retrieval, "plot_lexical_fallback", 2))
         # 纯 CPU（实体链接 + PPR + 词法），丢线程池不阻塞事件循环——
         # 与原 `_plot_retrieve` 一致；直接 await 会在长查询上卡住整个事件循环。
+        #
+        # ⚠️ 这里**必须**用 to_thread：`retrieve()` 是同步函数，内部会走
+        # `OllamaEmbedder.embed_query()`（同步路径，持久 httpx.Client 连接池）。
+        # 线程池线程里**没有**运行中的事件循环，所以那条路径不能依赖任何 loop 绑定的
+        # 资源——这正是 embedder 为什么为同步路径单独持有同步池、而不是复用 AsyncClient
+        # 的原因（历史写法每次新建客户端，每轮对话白付约 300 ms TCP+TLS 握手，
+        # 实测 p50 685 → 386 ms 的修复即由此而来，见 embedder._get_sync_client）。
+        # 若将来改成 `await retriever.aretrieve(...)` 之类，必须同步确认嵌入路径
+        # 也切到异步实现，否则会退回到"每次新建连接"或跨 loop 复用报错。
         chunks = await asyncio.to_thread(
             retriever.retrieve,
             ctx.query,
