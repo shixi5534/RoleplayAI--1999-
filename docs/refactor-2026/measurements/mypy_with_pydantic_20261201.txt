@@ -1,0 +1,169 @@
+src\roleplay\core\knowledge\security_utils.py:80: error: Argument 1 to "is_blocked_ip" has incompatible type "str | int"; expected "str"  [arg-type]
+src\roleplay\core\knowledge\security_utils.py:99: error: Argument 1 to "is_blocked_ip" has incompatible type "str | int"; expected "str"  [arg-type]
+src\compendium_rag\graph_store.py:383: error: Incompatible return value type (got "dict[str, list[int]]", expected "dict[str, list[str]]")  [return-value]
+src\compendium_rag\graph_store.py:396: error: Incompatible types in assignment (expression has type "list[dict[Any, Any]]", target has type "str")  [assignment]
+src\compendium_rag\graph_store.py:397: error: Incompatible types in assignment (expression has type "list[dict[Any, Any]]", target has type "str")  [assignment]
+src\compendium_rag\graph_store.py:472: error: Incompatible types in assignment (expression has type "Edge", variable has type "Entity")  [assignment]
+src\compendium_rag\graph_store.py:473: error: "Entity" has no attribute "relation"  [attr-defined]
+src\compendium_rag\graph_store.py:475: error: Incompatible types in assignment (expression has type "Edge", variable has type "Entity")  [assignment]
+src\compendium_rag\graph_store.py:476: error: "Entity" has no attribute "src"  [attr-defined]
+src\compendium_rag\graph_store.py:477: error: "Entity" has no attribute "dst"  [attr-defined]
+src\compendium_rag\corpus.py:191: error: Item "None" of "Match[str] | None" has no attribute "group"  [union-attr]
+src\roleplay\core\behavior_rules.py:103: error: Argument 1 to "get" of "dict" has incompatible type "Any | None"; expected "str"  [arg-type]
+src\roleplay\core\knowledge\retrieval_trace.py:402: error: "bool" is invalid as return type for "__exit__" that always returns False  [exit-return]
+src\roleplay\core\knowledge\retrieval_trace.py:402: note: Use "typing.Literal[False]" as the return type or change it to "None"
+src\roleplay\core\knowledge\retrieval_trace.py:402: note: If return type of "__exit__" implies that it may return True, the context manager may swallow exceptions
+src\roleplay\core\knowledge\graph_search.py:141: error: Argument 2 to "_cosine" has incompatible type "Any | None"; expected "list[float]"  [arg-type]
+src\roleplay\core\knowledge\graph_search.py:334: error: Argument 5 to "GraphSearcher" has incompatible type "**dict[str, float]"; expected "bool"  [arg-type]
+src\roleplay\core\knowledge\graph_search.py:334: error: Argument 5 to "GraphSearcher" has incompatible type "**dict[str, float]"; expected "int"  [arg-type]
+src\roleplay\core\session_memory.py:212: error: Item "None" of "Path | None" has no attribute "joinpath"  [union-attr]
+src\roleplay\core\session_memory.py:247: error: Item "None" of "Path | None" has no attribute "joinpath"  [union-attr]
+src\roleplay\core\session_memory.py:274: error: Item "None" of "Path | None" has no attribute "glob"  [union-attr]
+src\roleplay\core\knowledge\plot_rerank.py:98: error: Incompatible types in assignment (expression has type "Tokenizer", variable has type "None")  [assignment]
+src\roleplay\core\knowledge\plot_rerank.py:105: error: "None" has no attribute "get_inputs"  [attr-defined]
+src\roleplay\core\knowledge\plot_rerank.py:124: error: "None" has no attribute "encode"  [attr-defined]
+src\roleplay\core\knowledge\plot_rerank.py:138: error: "None" has no attribute "run"  [attr-defined]
+src\roleplay\config.py:690: error: Incompatible return value type (got "SettingsView", expected "AppSettings")  [return-value]
+src\roleplay\config.py:697: error: Incompatible return value type (got "SettingsView", expected "LLMSettings")  [return-value]
+src\roleplay\config.py:704: error: Incompatible return value type (got "SettingsView", expected "RetrievalSettings")  [return-value]
+src\roleplay\config.py:711: error: Incompatible return value type (got "SettingsView", expected "MemorySettings")  [return-value]
+src\roleplay\config.py:718: error: Incompatible return value type (got "SettingsView", expected "ConversationSettings")  [return-value]
+src\roleplay\config.py:725: error: Incompatible return value type (got "SettingsView", expected "VoiceSettings")  [return-value]
+src\roleplay\config.py:732: error: Incompatible return value type (got "SettingsView", expected "ChannelSettings")  [return-value]
+src\roleplay\core\knowledge\plot_graph.py:1025: error: All conditional function variants must have identical signatures  [misc]
+src\roleplay\core\knowledge\plot_graph.py:1025: note: Original:
+src\roleplay\core\knowledge\plot_graph.py:1025: note:     def _count_at(i: int, p: Any = ..., texts: Any = ...) -> int
+src\roleplay\core\knowledge\plot_graph.py:1025: note: Redefinition:
+src\roleplay\core\knowledge\plot_graph.py:1025: note:     def _count_at(i: int, n: Any = ..., texts: Any = ...) -> int
+src\roleplay\core\knowledge\plot_graph.py:1188: error: Incompatible types in assignment (expression has type "int", variable has type "str")  [assignment]
+src\roleplay\core\knowledge\plot_graph.py:1194: error: Argument 1 to "log" has incompatible type "str"; expected "SupportsFloat | SupportsIndex"  [arg-type]
+src\roleplay\core\knowledge\plot_graph.py:1198: error: Argument 1 to "log" has incompatible type "str"; expected "SupportsFloat | SupportsIndex"  [arg-type]
+src\roleplay\core\knowledge\plot_graph.py:1202: error: Unsupported operand types for * ("float" and "str")  [operator]
+src\roleplay\core\knowledge\plot_graph.py:1503: error: Item "None" of "RetrievalTrace | None" has no attribute "entity_link_margin"  [union-attr]
+src\roleplay\core\knowledge\plot_graph.py:1654: error: Incompatible types in assignment (expression has type "float", variable has type "str")  [assignment]
+src\roleplay\core\knowledge\plot_graph.py:1673: error: Incompatible types in assignment (expression has type "float", variable has type "str")  [assignment]
+src\roleplay\core\knowledge\plot_graph.py:1763: error: Incompatible types in assignment (expression has type "object", variable has type "PlotChunk | None")  [assignment]
+src\roleplay\core\knowledge\plot_graph.py:1764: error: Item "None" of "PlotChunk | None" has no attribute "meta"  [union-attr]
+src\roleplay\core\knowledge\plot_graph.py:1766: error: Item "None" of "PlotChunk | None" has no attribute "text"  [union-attr]
+src\roleplay\core\knowledge\plot_graph.py:1774: error: Incompatible types in assignment (expression has type "RetrievalTrace | None", variable has type "None")  [assignment]
+src\roleplay\core\knowledge\plot_graph.py:2404: error: Incompatible types in assignment (expression has type "str", target has type "int")  [assignment]
+src\roleplay\core\voice\stt.py:449: error: Argument 2 to "write" has incompatible type "bytes | BinaryIO"; expected "Buffer"  [arg-type]
+src\roleplay\core\emotion\classifier.py:316: error: Argument "key" to "max" has incompatible type overloaded function; expected "Callable[[str], SupportsDunderLT[Any] | SupportsDunderGT[Any]]"  [arg-type]
+src\roleplay\core\knowledge\character_store.py:301: error: Unexpected keyword argument "namespace" for "add" of "VectorStore"  [call-arg]
+src\roleplay\core\knowledge\character_store.py:301: note: "add" defined in "roleplay.core.types"
+src\roleplay\core\knowledge\character_store.py:326: error: Unexpected keyword argument "namespace" for "add" of "VectorStore"  [call-arg]
+src\roleplay\core\knowledge\character_store.py:326: note: Error code "call-arg" not covered by "type: ignore[attr-defined]" comment
+src\roleplay\core\knowledge\character_store.py:326: note: "add" defined in "roleplay.core.types"
+src\roleplay\core\knowledge\channels\lore_vector.py:47: error: Argument 1 to "resolve_knowledge_namespaces" has incompatible type "object"; expected "CharacterCard | None"  [arg-type]
+src\roleplay\core\llm\openai_like.py:96: error: Item "None" of "str | None" has no attribute "strip"  [union-attr]
+src\roleplay\core\knowledge\embedder.py:245: error: Incompatible return value type (got "int | None", expected "int")  [return-value]
+src\roleplay\core\voice\settings.py:191: error: Argument 1 to "audio8_param_map" has incompatible type "Settings | None"; expected "Settings"  [arg-type]
+src\roleplay\core\voice\settings.py:192: error: Argument 1 to "audio8_supported_params" has incompatible type "Settings | None"; expected "Settings"  [arg-type]
+src\roleplay\core\knowledge\vector_store.py:128: error: Signature of "add" incompatible with supertype "roleplay.core.types.VectorStore"  [override]
+src\roleplay\core\knowledge\vector_store.py:128: note:      Superclass:
+src\roleplay\core\knowledge\vector_store.py:128: note:          def add(self, texts: list[str], metadatas: list[dict[Any, Any]] | None = ...) -> None
+src\roleplay\core\knowledge\vector_store.py:128: note:      Subclass:
+src\roleplay\core\knowledge\vector_store.py:128: note:          def add(self, texts: list[str], metadatas: list[dict[Any, Any]] | None = ..., namespace: str = ...) -> list[str]
+src\roleplay\core\knowledge\vector_store.py:315: error: Signature of "search" incompatible with supertype "roleplay.core.types.VectorStore"  [override]
+src\roleplay\core\knowledge\vector_store.py:315: note:      Superclass:
+src\roleplay\core\knowledge\vector_store.py:315: note:          def search(self, query: str, top_k: int = ..., namespaces: Iterable[str] | None = ..., hybrid: bool = ..., hybrid_alpha: float = ..., candidate_mult: int = ...) -> list[RetrievedChunk]
+src\roleplay\core\knowledge\vector_store.py:315: note:      Subclass:
+src\roleplay\core\knowledge\vector_store.py:315: note:          def search(self, query: str, top_k: int = ..., namespaces: Iterable[str] | None = ..., min_score: float = ..., hybrid: bool = ..., hybrid_alpha: float = ..., candidate_mult: int = ...) -> list[RetrievedChunk]
+src\roleplay\core\knowledge\vector_store.py:387: error: Unsupported left operand type for / ("None")  [operator]
+src\roleplay\core\knowledge\vector_store.py:387: note: Left operand is of type "Path | None"
+src\roleplay\core\knowledge\vector_store.py:424: error: Unsupported left operand type for / ("None")  [operator]
+src\roleplay\core\knowledge\vector_store.py:424: note: Left operand is of type "Path | None"
+src\roleplay\core\knowledge\vector_store.py:512: error: Item "None" of "Path | None" has no attribute "glob"  [union-attr]
+src\compendium_rag\retriever.py:786: error: Incompatible types in assignment (expression has type "str", variable has type "Seed")  [assignment]
+src\roleplay\core\voice\pipeline.py:90: error: Argument 1 to "AudioChunk" has incompatible type "**dict[str, object]"; expected "bytes"  [arg-type]
+src\roleplay\core\voice\pipeline.py:90: error: Argument 1 to "AudioChunk" has incompatible type "**dict[str, object]"; expected "str"  [arg-type]
+src\roleplay\core\voice\pipeline.py:90: error: Argument 1 to "AudioChunk" has incompatible type "**dict[str, object]"; expected "int"  [arg-type]
+src\roleplay\core\voice\pipeline.py:90: error: Argument 1 to "AudioChunk" has incompatible type "**dict[str, object]"; expected "bool"  [arg-type]
+src\roleplay\core\voice\pipeline.py:319: error: Cannot infer type of lambda  [misc]
+src\roleplay\core\voice\pipeline.py:340: error: "object" has no attribute "audio"  [attr-defined]
+src\roleplay\core\voice\pipeline.py:341: error: "object" has no attribute "media_type"  [attr-defined]
+src\roleplay\core\voice\pipeline.py:342: error: "object" has no attribute "engine"  [attr-defined]
+src\roleplay\core\voice\pipeline.py:343: error: "object" has no attribute "voice_id"  [attr-defined]
+src\compendium_rag\pipeline.py:210: error: Argument 1 to "build_from_extractions" of "GraphStore" has incompatible type "list[tuple[str, Extraction | None]]"; expected "list[tuple[str, object]]"  [arg-type]
+src\compendium_rag\pipeline.py:210: note: "list" is invariant -- see https://mypy.readthedocs.io/en/stable/common_issues.html#variance
+src\compendium_rag\pipeline.py:210: note: Consider using "Sequence" instead, which is covariant
+src\roleplay\core\voice\service.py:205: error: Argument 1 to "voice_label" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:205: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:205: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:205: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:643: error: Argument 2 to "key" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:643: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:643: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:643: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:645: error: Argument 2 to "get" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:645: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:645: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:645: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:688: error: Argument 2 to "put" of "SynthesisCache" has incompatible type "object"; expected "SynthResult"  [arg-type]
+src\roleplay\core\voice\service.py:689: error: Incompatible return value type (got "object", expected "SynthResult")  [return-value]
+src\roleplay\core\voice\service.py:824: error: Argument 2 to "key" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:824: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:824: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:824: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:825: error: Argument 2 to "get" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:825: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:825: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:825: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:871: note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs  [annotation-unchecked]
+src\roleplay\core\voice\service.py:896: error: Incompatible types in assignment (expression has type "Any | None", variable has type "ClipStore")  [assignment]
+src\roleplay\core\voice\service.py:897: error: Incompatible types in assignment (expression has type "Any | None", variable has type "ClipEntry")  [assignment]
+src\roleplay\core\voice\service.py:1166: error: Argument 2 to "key" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:1166: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:1166: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:1166: note:     <7 more conflict(s) not shown>
+src\roleplay\core\voice\service.py:1169: error: Argument 2 to "get" of "SynthesisCache" has incompatible type "EffectiveParams"; expected "_ParamsView"  [arg-type]
+src\roleplay\core\voice\service.py:1169: note: Protocol member _ParamsView.engine expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:1169: note: Protocol member _ParamsView.extra expected settable variable, got read-only attribute
+src\roleplay\core\voice\service.py:1169: note:     <7 more conflict(s) not shown>
+src\roleplay\core\emotion\detector.py:77: error: Incompatible return value type (got "str", expected "Literal['happy', 'sad', 'angry', 'anxious', 'surprise', 'fear', 'neutral', 'love', 'grateful', 'excited', 'disappointed', 'lonely', 'embarrassed', 'confused', 'sleepy']")  [return-value]
+src\roleplay\core\emotion\detector.py:111: error: Argument "key" to "max" has incompatible type overloaded function; expected "Callable[[str], SupportsDunderLT[Any] | SupportsDunderGT[Any]]"  [arg-type]
+src\roleplay\core\emotion\detector.py:307: error: Argument 1 to "append" of "list" has incompatible type "LocalClassifierDetector"; expected "EmotionPort"  [arg-type]
+src\roleplay\core\knowledge\document_ingest.py:290: error: Need type annotation for "chunks"  [var-annotated]
+src\roleplay\core\knowledge\compendium_adapter.py:404: error: Argument 2 to "CompendiumSearcher" has incompatible type "**dict[str, float]"; expected "int"  [arg-type]
+src\compendium_rag\cli.py:93: error: "Collection[Any]" has no attribute "append"  [attr-defined]
+src\compendium_rag\cli.py:106: error: Incompatible types in assignment (expression has type "Any | dict[Any, Any]", variable has type "Extraction | None")  [assignment]
+src\compendium_rag\cli.py:107: error: Item "Extraction" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:107: error: Item "None" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:108: error: Item "Extraction" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:108: error: Item "None" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:110: error: Item "Extraction" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:110: error: Item "None" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:111: error: Item "Extraction" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:111: error: Item "None" of "Extraction | None" has no attribute "get"  [union-attr]
+src\compendium_rag\cli.py:271: error: Incompatible types in assignment (expression has type "Edge", variable has type "Entity")  [assignment]
+src\compendium_rag\cli.py:272: error: "Entity" has no attribute "dst"  [attr-defined]
+src\compendium_rag\cli.py:272: error: "Entity" has no attribute "src"  [attr-defined]
+src\compendium_rag\cli.py:273: error: "Entity" has no attribute "src"  [attr-defined]
+src\compendium_rag\cli.py:273: error: "Entity" has no attribute "relation"  [attr-defined]
+src\compendium_rag\cli.py:273: error: "Entity" has no attribute "dst"  [attr-defined]
+src\compendium_rag\cli.py:274: error: "Entity" has no attribute "confidence"  [attr-defined]
+src\compendium_rag\cli.py:274: error: "Entity" has no attribute "count"  [attr-defined]
+src\compendium_rag\cli.py:275: error: "Entity" has no attribute "evidence"  [attr-defined]
+src\compendium_rag\cli.py:276: error: "Entity" has no attribute "evidence"  [attr-defined]
+src\roleplay\core\orchestrator.py:396: error: "object" has no attribute "get"  [attr-defined]
+src\roleplay\core\orchestrator.py:683: error: Argument "card" to "resolve_prompt_config" has incompatible type "object | None"; expected "CharacterCard | None"  [arg-type]
+src\roleplay\core\orchestrator.py:693: error: Argument "card" to "build_roleplay_messages" has incompatible type "object | None"; expected "CharacterCard | None"  [arg-type]
+src\roleplay\core\orchestrator.py:714: error: Argument "card" to "build_roleplay_prompt" has incompatible type "object | None"; expected "CharacterCard | None"  [arg-type]
+src\roleplay\core\orchestrator.py:1082: error: Incompatible types in assignment (expression has type "list[ProfileEntry]", variable has type "list[dict[Any, Any]]")  [assignment]
+src\roleplay\core\orchestrator.py:1090: error: Argument 1 to "upsert" of "UserProfile" has incompatible type "list[dict[Any, Any]]"; expected "list[ProfileEntry]"  [arg-type]
+src\roleplay\core\orchestrator.py:1236: error: Incompatible types in assignment (expression has type "list[QualityViolation]", variable has type "list[str]")  [assignment]
+src\roleplay\core\orchestrator.py:1240: error: "str" has no attribute "kind"  [attr-defined]
+src\roleplay\channels\qq_onebot.py:99: error: Argument 1 to "_redact_url" has incompatible type "Exception"; expected "str"  [arg-type]
+src\roleplay\channels\qq_onebot.py:152: error: Argument 1 to "_redact_url" has incompatible type "Exception"; expected "str"  [arg-type]
+src\roleplay\channels\qq_onebot.py:253: error: "Collection[str]" has no attribute "get"  [attr-defined]
+src\roleplay\channels\qq_onebot.py:255: error: "Collection[str]" has no attribute "get"  [attr-defined]
+src\roleplay\api\deps.py:65: error: Argument "web_search" to "ChatOrchestrator" has incompatible type "object"; expected "WebSearchPort | None"  [arg-type]
+src\roleplay\api\voice_center.py:476: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice_center.py:483: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice_center.py:630: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice.py:53: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice.py:68: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice.py:74: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice.py:82: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\api\voice.py:85: error: Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")  [return-value]
+src\roleplay\main.py:134: error: Incompatible types in assignment (expression has type "Any | None", variable has type "KnowledgeServices")  [assignment]
