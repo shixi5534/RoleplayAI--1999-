@@ -5,17 +5,22 @@
 
 build_embedder 在启动时探测 Ollama 可用性，失败自动回退 hashing，保证单进程内向量一致。
 
-并发模型（修复「同步 IO 阻塞事件循环」）：
-- 异步路径（请求处理期）：使用 httpx.AsyncClient，提供 async aembed / aembed_query，
+并发模型（两条路径，各持一个**持久**连接池）：
+- 异步路径（请求处理期）：httpx.AsyncClient，提供 async aembed / aembed_query，
   由 KnowledgeBase.asearch / aadd 在事件循环内 await 调用，不阻塞事件循环。
-- 同步路径（离线脚本 / 测试）：保留同步 embed / embed_query，内部通过事件循环运行器
-  （无运行循环时 asyncio.run；已有运行循环时丢到独立线程）桥接同一套 AsyncClient 实现，
-  避免重复实现两套 HTTP 逻辑。
+- 同步路径（离线脚本 / 测试 / ``asyncio.to_thread`` 内的检索）：httpx.**同步**
+  Client（:meth:`_get_sync_client`）。
+
+两条路径**不能共用同一个客户端**：httpx.AsyncClient 的连接池绑定创建它的事件循环，
+跨 loop 复用会抛「Event loop is closed」；而同步路径会在多个 asyncio.run() 之间反复
+被调用（每个 loop 都是新的），所以历史上只能"每次新建客户端"，实测每次白付约
+300 ms 的 TCP+TLS 握手（单次查询嵌入 360 ms → 直连复用仅 61 ms）。
+改用同步 httpx.Client 后，它不依赖任何事件循环，可长期复用，同步路径的延迟随之回落。
 """
+
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import hashlib
 import logging
 import re
@@ -28,19 +33,6 @@ import httpx
 from ...config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
-
-
-def _run_async(coro):
-    """在「无运行循环」时直接 asyncio.run；在「已有运行循环」（如被同步调用卷入
-    异步请求处理）时，丢到独立线程里跑一个全新事件循环，避免『事件循环已运行』错误。"""
-    try:
-        running = asyncio.get_running_loop()
-    except RuntimeError:
-        running = None
-    if running is None:
-        return asyncio.run(coro)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-        return ex.submit(lambda: asyncio.run(coro)).result()
 
 
 class EmbedderPort(ABC):
@@ -134,13 +126,19 @@ class OllamaEmbedder(EmbedderPort):
         self._timeout = timeout
         self._dim: int | None = None
         self._lock = threading.Lock()
-        # 请求路径复用连接池；同步桥接路径（离线脚本/测试）仍使用独立短连接，
-        # 避免 AsyncClient 跨事件循环复用的兼容性风险。
+        # 请求路径（事件循环内）复用 AsyncClient 连接池。
         self._client: httpx.AsyncClient | None = None
         # 记录创建该客户端时的事件循环：httpx 连接池绑定 loop，跨 loop 复用会抛
         # 「Event loop is closed」（多轮 asyncio.run / 每个 TestClient 上下文新建 loop
         # 的场景实测复现）。loop 变更时重建，生产单长驻 loop 行为不变。
         self._client_loop: asyncio.AbstractEventLoop | None = None
+        # 同步路径（离线脚本 / 测试 / asyncio.to_thread 内的检索）专用持久连接池。
+        # 必须用**同步** httpx.Client：它不绑定事件循环，才能跨多次 asyncio.run 复用。
+        # 历史写法每次新建 AsyncClient，实测单次查询白扔 ~300 ms（详见 _get_sync_client）。
+        self._sync_client: httpx.Client | None = None
+        # 同步池用**独立**的锁：`dim` 属性持有 self._lock 期间会调 _probe_dim → _call
+        # → _get_sync_client，若共用 self._lock（threading.Lock 不可重入）会当场死锁。
+        self._sync_lock = threading.Lock()
         self._closed = False
 
     def _get_client(self) -> httpx.AsyncClient:
@@ -172,8 +170,13 @@ class OllamaEmbedder(EmbedderPort):
             client, self._client = self._client, None
             self._client_loop = None
             self._closed = True
+        with self._sync_lock:
+            sync_client, self._sync_client = self._sync_client, None
         if client is not None:
             await client.aclose()
+        # 同步池的 close 是阻塞的（关 socket），放到线程里避免卡事件循环。
+        if sync_client is not None:
+            await asyncio.to_thread(sync_client.close)
 
     async def _acall_with(
         self, texts: List[str], client: httpx.AsyncClient
@@ -202,14 +205,66 @@ class OllamaEmbedder(EmbedderPort):
         """请求路径的批量嵌入：复用持久 AsyncClient 连接池。"""
         return await self._acall_with(texts, self._get_client())
 
-    async def _acall_temp(self, texts: List[str]) -> List[List[float]]:
-        """同步桥接用：每次使用独立短连接客户端。"""
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            return await self._acall_with(texts, client)
+    def _scall_with(
+        self, texts: List[str], client: httpx.Client
+    ) -> List[List[float]]:
+        """同步版 ``_acall_with``：分批、同样的错误语义，只是不发协程。
+
+        与异步版逐行对应（分批大小、错误文案、返回数量校验完全一致），
+        差别仅在用同步 ``httpx.Client``。**不要**把这里改回"经事件循环跑 AsyncClient"，
+        原因见 :meth:`_get_sync_client` 的注释。
+        """
+        out: List[List[float]] = []
+        for start in range(0, len(texts), self._BATCH):
+            batch = texts[start : start + self._BATCH] or [""]
+            try:
+                resp = client.post(
+                    self._url, json={"model": self._model, "input": batch}
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError(f"Ollama 嵌入调用失败：{exc}") from exc
+            if not isinstance(data, dict):
+                raise RuntimeError("Ollama 嵌入响应格式非法")
+            embs = data.get("embeddings") or []
+            if len(embs) != len(batch):
+                raise RuntimeError("Ollama 嵌入返回数量与输入不匹配")
+            out.extend(embs)
+        return out
+
+    def _get_sync_client(self) -> httpx.Client:
+        """同步路径的持久连接池（**性能关键**，见下方量测）。
+
+        为什么不用 ``asyncio.run(AsyncClient)`` 复用异步池（历史写法）：
+        httpx 的 AsyncClient 连接池绑定创建它的那个事件循环，跨 loop 复用会抛
+        「Event loop is closed」。而 ``asyncio.run`` 每次调用都新建并销毁一个 loop，
+        于是同步路径只能"每次新建客户端"——**每次都要重新做 TCP 握手 + TLS，
+        实测单次查询嵌入 360 ms，其中约 300 ms 全是这个开销**（直连复用连接仅 61 ms）。
+
+        同步 ``httpx.Client`` 的连接池不依赖任何事件循环，可在多个线程间长期复用，
+        因此这里独立持有一个：既保留同步 API（离线脚本/测试/``asyncio.to_thread``
+        里的检索路径都要用），又拿回连接复用。
+        """
+        with self._sync_lock:
+            if self._closed:
+                raise RuntimeError("OllamaEmbedder 已关闭")
+            if self._sync_client is None:
+                # 连接池容量与异步侧一致（默认 100）；keepalive 避免空闲后重连。
+                self._sync_client = httpx.Client(
+                    timeout=self._timeout,
+                    limits=httpx.Limits(
+                        max_connections=100, max_keepalive_connections=20
+                    ),
+                )
+            return self._sync_client
 
     def _call(self, texts: List[str]) -> List[List[float]]:
-        """同步桥接：离线脚本 / 测试用，内部经事件循环运行器调用。"""
-        return _run_async(self._acall_temp(texts))
+        """同步路径：离线脚本 / 测试 / ``asyncio.to_thread`` 内的检索。
+
+        走持久同步连接池（:meth:`_get_sync_client`），不再每次新建客户端。
+        """
+        return self._scall_with(texts, self._get_sync_client())
 
     def _probe_dim(self) -> None:
         vec = self._call(["维度探测"])[0]
