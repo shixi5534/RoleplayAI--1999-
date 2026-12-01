@@ -1,0 +1,102 @@
+.game-shell { position: relative; isolation: isolate; width: 100%; height: 100dvh; min-height: 600px; overflow: hidden; background: var(--ink); }
+.scene-transition { position: absolute; inset: 0; }
+.world-layer, .character-layer, .dialogue-bottom { position: absolute; inset: 0; pointer-events: none; }
+.world-layer { z-index: var(--z-world); }
+.character-layer { inset: 4vh 23vw 18vh 12vw; z-index: var(--z-character); pointer-events: auto; }
+.dialogue-bottom { inset: auto var(--safe-x) var(--safe-y) 25%; z-index: var(--z-dialogue); pointer-events: auto; }
+.hud-layer { position: absolute; z-index: var(--z-interface); pointer-events: auto; }
+[data-enter] { animation: hud-enter var(--enter) ease-out both; }
+.live2d-stage { animation: stage-enter 900ms 150ms ease-out both; }
+@keyframes hud-enter { from { translate: 0 10px; } to { translate: 0 0; } }
+@keyframes stage-enter { from { translate: 0 14px; } to { translate: 0 0; } }
+.transition-thread { position: absolute; z-index: 80; top: 0; left: 0; width: 1px; height: 100%; background: linear-gradient(transparent, var(--brass), transparent); animation: thread-pass 1.4s ease-out both; pointer-events: none; }
+@keyframes thread-pass { from { transform: translateX(0); opacity: 0.8; } to { transform: translateX(100vw); opacity: 0; } }
+
+.scene-background { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse at 28% 32%, #403425 0, #1b1713 37%, #0b0a09 78%); }
+.scene-background picture, .scene-background img { width: 100%; height: 100%; object-fit: cover; }
+.scene-background[data-scene="foundation-hall"] picture { position: absolute; inset: 0; }
+.scene-background[data-scene="foundation-hall"] img { object-position: center 52%; filter: saturate(0.62) contrast(1.08) brightness(0.64); }
+.scene-background[data-scene="foundation-hall"] .scene-architecture { opacity: 0; }
+.scene-background[data-scene="foundation-hall"] .scene-vignette { background: radial-gradient(ellipse at 46% 42%, transparent 18%, rgba(7, 8, 8, 0.2) 58%, rgba(5, 4, 3, 0.76) 100%), linear-gradient(180deg, rgba(8, 10, 11, 0.42), transparent 32%, rgba(6, 5, 4, 0.86) 100%); }
+.scene-background img { filter: saturate(0.72) contrast(1.05) brightness(0.68); }
+.scene-architecture { position: absolute; inset: 0; overflow: hidden; opacity: 0.72; }
+.scene-glass { position: absolute; top: -8%; height: 88%; border: 2px solid rgba(157, 129, 84, 0.18); background: linear-gradient(115deg, transparent 46%, rgba(190, 211, 204, 0.035) 47%, rgba(190, 211, 204, 0.08) 50%, transparent 52%); }
+.scene-glass::before, .scene-glass::after { content: ""; position: absolute; background: rgba(157, 129, 84, 0.18); }
+.scene-glass::before { top: 0; bottom: 0; width: 2px; left: 50%; }
+.scene-glass::after { left: 0; right: 0; height: 2px; top: 48%; }
+.scene-glass-left { left: -4%; width: 48%; transform: perspective(700px) rotateY(12deg); }
+.scene-glass-right { right: -4%; width: 48%; transform: perspective(700px) rotateY(-12deg); }
+.scene-arch { position: absolute; left: 38%; top: -12%; width: 24%; height: 74%; border: 3px solid rgba(157, 129, 84, 0.14); border-bottom: 0; border-radius: 50% 50% 0 0; box-shadow: inset 0 0 80px rgba(178, 141, 80, 0.05); }
+.scene-lamp { position: absolute; width: 90px; height: 120px; border: 1px solid rgba(157, 129, 84, 0.22); border-radius: 50% 50% 4px 4px; background: radial-gradient(ellipse at 50% 20%, rgba(232, 180, 96, 0.22), transparent 62%); box-shadow: 0 0 100px 30px rgba(178, 122, 56, 0.06); }
+.scene-lamp::after { content: ""; position: absolute; left: 50%; top: 76%; width: 1px; height: 100px; background: rgba(157, 129, 84, 0.22); }
+.scene-lamp-one { left: 10%; top: 17%; }
+.scene-lamp-two { right: 12%; top: 10%; transform: scale(0.75); }
+.scene-foliage { position: absolute; bottom: -7%; width: 28%; height: 62%; filter: blur(1px); opacity: 0.6; background: radial-gradient(ellipse at 30% 80%, #273127 0, transparent 55%), radial-gradient(ellipse at 70% 70%, #1e2b23 0, transparent 50%); }
+.scene-foliage::before, .scene-foliage::after { content: ""; position: absolute; width: 45%; height: 76%; border: 1px solid rgba(73, 92, 69, 0.32); border-radius: 100% 0 100% 0; transform-origin: bottom; }
+.scene-foliage::before { left: 18%; bottom: 0; transform: rotate(-28deg); }
+.scene-foliage::after { right: 8%; bottom: 5%; transform: rotate(24deg); }
+.scene-foliage-left { left: -8%; transform: rotate(-8deg); }
+.scene-foliage-right { right: -9%; transform: scaleX(-1) rotate(-4deg); }
+.scene-cabinet { position: absolute; right: 9%; bottom: 14%; width: 18%; height: 42%; border: 1px solid rgba(157, 129, 84, 0.1); background: linear-gradient(90deg, rgba(59, 43, 29, 0.3), rgba(19, 16, 13, 0.1)); box-shadow: inset 0 0 0 8px rgba(0, 0, 0, 0.12); }
+.scene-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 30%, rgba(5, 4, 3, 0.35) 73%, rgba(5, 4, 3, 0.78) 100%), linear-gradient(0deg, rgba(5, 4, 3, 0.86), transparent 40%); }
+.scene-grain { position: absolute; inset: 0; opacity: 0.08; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E"); pointer-events: none; }
+.atmosphere { position: absolute; inset: 0; overflow: hidden; }
+.ambient-light { position: absolute; left: 8%; top: 4%; width: 42vw; height: 68vh; background: radial-gradient(ellipse, rgba(181, 133, 69, 0.1), transparent 65%); }
+.rain-lines { position: absolute; inset: -20% 0; opacity: 0.13; background-image: repeating-linear-gradient(105deg, transparent 0 31px, rgba(214, 224, 217, 0.2) 32px, transparent 33px 67px); background-size: 90px 180px; animation: rain-drift 8s linear infinite; }
+@keyframes rain-drift { to { transform: translate3d(-40px, 180px, 0); } }
+.particle-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.live2d-stage { position: relative; width: 100%; height: 100%; }
+.live2d-canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+.live2d-canvas:active { cursor: grabbing; }
+.character-floor { position: absolute; z-index: -1; left: 20%; right: 8%; bottom: 2%; height: 10%; border-radius: 50%; background: radial-gradient(ellipse, rgba(178, 137, 72, 0.12), transparent 68%); filter: blur(10px); }
+.character-fallback { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); text-align: center; }
+.character-fallback p { font-family: var(--font-serif); letter-spacing: 0.16em; }
+.character-fallback small { max-width: 340px; color: var(--paper-muted); line-height: 1.7; }
+.character-silhouette { display: grid; place-items: center; width: 170px; height: 260px; border: 1px solid var(--line); border-radius: 48% 48% 8px 8px; background: linear-gradient(160deg, rgba(233, 220, 205, 0.08), transparent 60%); clip-path: polygon(12% 0, 88% 0, 100% 88%, 50% 100%, 0 88%); }
+.character-silhouette span { color: var(--brass); font: 56px var(--font-serif); opacity: 0.65; }
+.is-ready .character-fallback { display: none; }
+
+.loading-screen { position: absolute; z-index: var(--z-loading); inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0b0a09; transition: opacity var(--exit) ease, visibility var(--exit); }
+.loading-screen.is-ready { opacity: 0; visibility: hidden; pointer-events: none; }
+.loading-emblem { display: grid; place-items: center; width: 74px; height: 96px; margin-bottom: var(--space-4); border: 1px solid var(--brass); clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%); }
+.loading-emblem span { font: 40px var(--font-display); color: var(--paper); }
+.loading-screen h1 { margin: 10px 0 30px; font: 32px var(--font-serif); letter-spacing: 0.35em; padding-left: 0.35em; }
+.loading-track { width: min(280px, 65vw); height: 2px; background: rgba(233, 220, 205, 0.12); }
+.loading-track span { display: block; height: 100%; background: var(--accent); transition: width 350ms ease; }
+.loading-caption { margin-top: var(--space-3); color: var(--paper-muted); font-size: 11px; letter-spacing: 0.12em; }
+.toast { position: absolute; z-index: 100; left: 50%; top: 11vh; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-3); max-width: min(520px, 88vw); padding: 12px 16px; border: 1px solid var(--accent); background: var(--panel); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); font-size: 13px; }
+.toast button { min-width: 44px; min-height: 44px; background: transparent; font-size: 22px; }
+
+.density-compact { --safe-x: 3vw; --safe-y: 2.5vh; }
+.density-roomy { --safe-x: 6vw; --safe-y: 5vh; }
+.reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation: none !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+
+@media (max-width: 1100px) {
+  .character-layer { left: 6vw; right: 15vw; }
+  .dialogue-bottom { left: 19%; }
+  .chapter-card { width: 210px; }
+  .chapter-quote, .chapter-card dl { display: none; }
+}
+@media (max-width: 760px) {
+  .game-shell { min-height: 560px; }
+  .character-layer { inset: 8vh 0 41vh; }
+  .dialogue-bottom { inset: auto 16px 76px; }
+  .game-shell .side-navigation { top: auto !important; bottom: 0; left: 0 !important; right: 0; height: 64px; display: flex; flex-direction: row; justify-content: space-around; border-top: 1px solid var(--line); background: rgba(11, 10, 9, 0.96); transform: none !important; }
+  .game-shell .side-navigation button { width: 20%; height: 64px; padding: 7px 0; gap: 3px; border-left: 0; border-top: 2px solid transparent; }
+  .game-shell .side-navigation button.is-active { border-top-color: var(--accent); }
+  .game-shell .side-navigation button span { font-size: 10px; }
+  .chapter-card { display: none; }
+  .game-header { top: 18px; left: 18px; right: 18px; }
+  .scene-glass-right, .scene-cabinet { display: none; }
+  .scene-glass-left { width: 110%; }
+  .scene-foliage { opacity: 0.35; }
+}
+@media (max-height: 720px) and (min-width: 761px) {
+  .character-layer { top: 2vh; bottom: 21vh; }
+  .chapter-card { top: 15vh; padding: 18px; }
+  .chapter-card dl { gap: 7px; }
+  .dialogue-bottom { bottom: 2vh; }
+  .subtitle-text { font-size: clamp(16px, 1.5vw, 21px); line-height: 1.55; }
+  .follow-up-rail { margin-top: 8px; }
+}
