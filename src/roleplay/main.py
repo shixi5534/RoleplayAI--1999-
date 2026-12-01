@@ -205,6 +205,17 @@ def create_app() -> FastAPI:
             return FileResponse(str(docs_file), media_type="text/markdown; charset=utf-8")
         return PlainTextResponse("未找到本地说明文件", status_code=404)
 
+    # 专用路径必须先于根通配挂载注册，否则 /v2 会被旧前端 StaticFiles 截获。
+    frontend_v2_dir = (
+        Path(__file__).resolve().parent.parent.parent / "frontend-v2" / "dist"
+    )
+    if frontend_v2_dir.is_dir():
+        app.mount(
+            "/v2",
+            StaticFiles(directory=str(frontend_v2_dir), html=True),
+            name="frontend-v2",
+        )
+
     # 前端静态托管：同源访问，免跨域与额外静态服务器。
     # 挂载在 API 路由之后，/chat 等接口优先匹配。
     frontend_dir = Path(__file__).resolve().parent.parent.parent / "frontend"

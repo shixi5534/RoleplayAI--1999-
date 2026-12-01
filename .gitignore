@@ -45,6 +45,7 @@ logs/
 
 # 审计/探针临时目录（沙箱下 pytest 临时目录与探针产物）
 tmp_pytest/
+tmp_pytest_*/
 .pytest_tmp*/
 
 # 编辑器
@@ -88,6 +89,10 @@ vendor/
 desktop/node_modules/
 desktop/dist/
 desktop/out/
+
+# 沉浸式前端 V2
+frontend-v2/node_modules/
+frontend-v2/dist/
 #   运行期检索埋点（M-11）：默认关；开启时按轮追加，属运行产物不入库
 data/knowledge/_audit/retrieval_trace/
 

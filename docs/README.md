@@ -64,11 +64,12 @@
 | [`acceptance/剧情图谱验收标准.md`](plot-graph-rag/acceptance/剧情图谱验收标准.md) | ⭐ 验收标准（`acceptance_plot_graph.py` 引用） | 1.4K |
 | [`plan/README.md`](plot-graph-rag/plan/README.md) | 检索优化总计划。⚠️ 同目录文档**一律待办、不执行**（除用户明确指定） | 2.0K |
 
-### roleplay-core/（9 份）
+### roleplay-core/（10 份）
 
 | 文件 | 性质 | token |
 |---|---|---|
 | [`CHRONICLE.md`](roleplay-core/CHRONICLE.md) | 历史编年史 10 条（含 RAG 审查、提示词优化、用户画像） | 3.4K |
+| [`RAG接口清单.md`](roleplay-core/RAG接口清单.md) | ⭐ **RAG 全部接口实测清单**：14 条 HTTP 端点 + 5 条通道契约 + Python API + 配置生效值 + 7 条已知缺口 | 9.6K |
 | [`architecture/ARCHITECTURE.md`](roleplay-core/architecture/ARCHITECTURE.md) | ⭐ **看整体架构从这里进** | 6.3K |
 | [`architecture/GRAPHRAG加强计划书.md`](roleplay-core/architecture/GRAPHRAG加强计划书.md) | ⭐ 详细实施版（模块/接口/算法规格/WBS），与 `graph_extract.py`、`graph_search.py` 呼应 | 11.8K |
 | [`architecture/GRAPHRAG_ENHANCEMENT_PLAN.md`](roleplay-core/architecture/GRAPHRAG_ENHANCEMENT_PLAN.md) | 摘要版 + 落地状态（P0/P1 已接入，P2–P4 未开始） | 5.4K |

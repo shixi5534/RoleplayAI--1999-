@@ -166,7 +166,7 @@
 
       // 情绪映射表（与后端 emotion_map.json 同构）
       try {
-        const r = await fetch(opts.mapUrl || "./assets/live2d/emotion_map.json");
+        const r = await fetch(opts.mapUrl || "/assets/live2d/emotion_map.json");
         this._mapper = await r.json();
       } catch (e) {
         console.warn("[live2d] 情绪映射表加载失败，使用内置降级", e);
@@ -174,7 +174,7 @@
 
       // 点击交换（区域互动）配置：失败仅告警，退化为原有随机互动
       try {
-        const r = await fetch("./assets/live2d/interact_map.json");
+        const r = await fetch("/assets/live2d/interact_map.json");
         this._regionMap = await r.json();
       } catch (e) {
         console.warn("[live2d] interact_map.json 加载失败，点击区域互动降级", e);
