@@ -207,6 +207,95 @@ def _compile_csr(adj: dict[str, list[tuple[str, float]]], deg: dict[str, float])
     return CSRGraph(nodes, node_index, row_ptr, col_idx, weights, inv_deg)
 
 
+class EdgeArrays:
+    """把边表编译成**整数索引**的 numpy 数组，供边打分循环零 dict 查表地执行。
+
+    为什么需要（P1 后续，2026-12-05 实测）
+        ``retrieve()`` 里对全部 23 345 条边做打分，原写法每条边要
+        ``str(e["src"])`` / ``str(e["dst"])`` / 查 ``dist`` / 查 ``ranks``，
+        实测 43.7 ms（占检索 41%），其中绝大部分是 **dict 查表**
+        （单次查询约 93 000 次）而不是算术。
+
+        关键观察：``_compile_csr`` 已经产出 ``node_index: {名字 -> 行号}``。
+        提前把每条边编译成 ``(src_row, dst_row, conf, weight)`` 四个数组后，
+        循环里只剩 ``r_arr[E_src]`` 这样的整数索引——O(1) 直接寻址，无哈希。
+
+    为什么不能只靠 ``np.vectorize`` / ``np.fromiter`` 就地转换
+        实测过：``np.fromiter((ranks.get(x) for x in srcs))`` **更慢**
+        （0.67-1.00×）。生成器仍在 Python 层逐元素执行，查表次数一次没少，
+        还额外付了数组物化与 ``argsort`` 的常数。必须把查表**移出热路径**
+        （提前映射成整数），而不是把逐元素循环换个包装。
+
+    字段
+        - :attr:`src_row` / :attr:`dst_row`：int32 行号；无法映射时为 -1
+          （`node_ok` 标记，调用方用它整体掩掉）；
+        - :attr:`conf`：float64 置信度；
+        - :attr:`weight`：float64，弱证边 0.5、其余 1.0（原循环的 ``*= 0.5``）；
+        - :attr:`node_ok`：bool，两端都能映射到 CSR 节点时 True。
+    """
+
+    __slots__ = ("conf", "dst_row", "is_exempt", "node_ok", "src_row", "weight")
+
+    def __init__(
+        self,
+        src_row: np.ndarray,
+        dst_row: np.ndarray,
+        conf: np.ndarray,
+        weight: np.ndarray,
+        node_ok: np.ndarray,
+        is_exempt: np.ndarray,
+    ) -> None:
+        self.src_row = src_row
+        self.dst_row = dst_row
+        self.conf = conf
+        self.weight = weight
+        self.node_ok = node_ok
+        self.is_exempt = is_exempt
+
+    def __len__(self) -> int:
+        return len(self.src_row)
+
+
+def _compile_edge_arrays(
+    edges: list[dict],
+    node_index: dict[str, int],
+    *,
+    weak_evidence_min: int = WEAK_EVIDENCE_MIN,
+    exempt_sources: frozenset[str] | None = None,
+) -> EdgeArrays:
+    """把边表编译成 :class:`EdgeArrays`（一次性；应随图视图缓存）。
+
+    与 :func:`_compile_csr` 一样，节点顺序由 ``node_index`` 决定，故同一份边表
+    每次编译得到完全相同的数组——**结果确定性**依赖这一点。
+
+    ``weight`` 只编码「弱证降权 0.5」；``is_exempt`` 单独存豁免判定结果，
+    供 C4 计数用向量掩码一次算出，避免在热路径里逐边调 ``_is_exempt``。
+
+    ⚠️ ``exempt_sources`` **必须进缓存键**（调用方负责）：它改变 ``is_exempt``，
+    漏进键会让改配置后仍读到旧的豁免标记——与 M7「Registry 漏传配置」同类失效。
+    """
+    ex = exempt_sources or frozenset()
+    n = len(edges)
+    src_row = np.empty(n, dtype=np.int32)
+    dst_row = np.empty(n, dtype=np.int32)
+    conf = np.empty(n, dtype=np.float64)
+    weight = np.empty(n, dtype=np.float64)
+    is_exempt = np.zeros(n, dtype=bool)
+    for i, e in enumerate(edges):
+        s = str(e.get("src"))
+        d = str(e.get("dst"))
+        src_row[i] = node_index.get(s, -1)
+        dst_row[i] = node_index.get(d, -1)
+        conf[i] = float(e.get("confidence", 0.0))
+        weak = len(e.get("evidence") or []) < weak_evidence_min
+        weight[i] = 0.5 if weak else 1.0
+        # 只对弱证边判豁免（强证边本就不受弱证门约束，豁免对它们无意义）
+        if weak and ex:
+            is_exempt[i] = str(e.get("source") or "") in ex
+    node_ok = (src_row >= 0) & (dst_row >= 0)
+    return EdgeArrays(src_row, dst_row, conf, weight, node_ok, is_exempt)
+
+
 def _pagerank_on_csr(
     csr: CSRGraph,
     seeds: dict[str, float],

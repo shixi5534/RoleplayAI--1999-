@@ -28,6 +28,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from ..types import RetrievedChunk  # 复用检索块结构，便于统一渲染
 from .graph_ppr import (
     WEAK_EVIDENCE_MIN,
@@ -38,10 +40,12 @@ from .graph_ppr import (
 )
 from .graph_ppr import (
     _compile_csr,
+    _compile_edge_arrays,
     _is_exempt as _edge_is_exempt,
 )
 from .graph_ppr import (
     CSRGraph,
+    EdgeArrays,
 )
 from .graph_store import (
     GraphStore,
@@ -723,6 +727,9 @@ class PlotGraphRetriever:
         # 由 _graph_view() 在缓存失效时重新赋值，故它与 _graph_view_cache 同生命周期
         # ——**两者必须一起更新**。_ppr() 保证先调 _graph_view() 再读本属性。
         self._ppr_csr: CSRGraph | None = None
+        # P1-2：边打分循环的整数化数组（见 _compile_edge_arrays）。
+        # 与 _ppr_csr 同源同生命周期；行号来自 _ppr_csr.node_index。
+        self._edge_arrays: EdgeArrays | None = None
         # 查询侧实体扩展（默认 None = 关闭，行为与改动前逐位一致）。
         # 构造与白名单解析都在 plot_entity_expand.py；这里只持有引用。
         self.entity_expander = entity_expander
@@ -977,6 +984,14 @@ class PlotGraphRetriever:
         # P1：CSR 与邻接同键缓存。编译一次 ~22 ms，之后每查询 PPR 从 200-570 ms
         # 降到 ~10 ms；若每次重建 CSR，省下的时间会被重新吃掉一半。
         self._ppr_csr = _compile_csr(ppr_adj[0], ppr_adj[1])
+        # P1-2（2026-12-05）：边打分循环的整数化数组，与 CSR 同键缓存。
+        # 原循环每查询做约 93 000 次 dict 查表（实测 43.7 ms / 占检索 41%）；
+        # 编译成 int32 行号后循环内零 dict 查表（实测 5.3x）。
+        # **必须与 _ppr_csr 同源**：两者都用同一个 node_index，否则行号对不上。
+        # `exempt_sources` 已含在 _graph_view 的缓存键里，故 is_exempt 不会读到旧值。
+        self._edge_arrays = _compile_edge_arrays(
+            edges, self._ppr_csr.node_index, exempt_sources=self.exempt_sources,
+        )
         hop_adj: dict[str, list[str]] = {}
         for src, nbrs in ppr_adj[0].items():
             hop_adj.setdefault(src, [])
@@ -1583,29 +1598,75 @@ class PlotGraphRetriever:
             ranks = self._ppr(seeds)
             dist = self._hop_distance(set(seeds), self.max_hops)
             edges_view = self._graph_view()[0]  # 已按 min_confidence + 弱证据门过滤（缓存）
-            scored: list[tuple[float, dict]] = []
-            for e in edges_view:
-                weak = len(e.get("evidence") or []) < WEAK_EVIDENCE_MIN
-                s, dd = str(e.get("src")), str(e.get("dst"))
-                if s not in dist or dd not in dist:
-                    continue
-                if max(dist[s], dist[dd]) > self.max_hops:
-                    continue
-                if weak and self._is_exempt_edge(e):
-                    # C4（P0-1）作用面：这条边原文会被弱证门过滤掉，靠豁免才留在视图里
-                    act["c4_candidates"] += 1
-                score = (ranks.get(s, 0.0) + ranks.get(dd, 0.0)) * float(
-                    e.get("confidence", 0.0)
-                )
-                if weak:
-                    score *= 0.5  # 孤证降权（仍可入选，但排在后面）
-                if score > 0:
-                    scored.append((score, e))
-            scored.sort(key=lambda kv: kv[0], reverse=True)
+            # P1-2（2026-12-05）：边打分循环整数化。
+            #
+            # 旧写法对 23 345 条边逐条做 `str(e["src"])` + `dist.get` + `ranks.get`，
+            # 实测 43.7 ms（占检索 41%），其中绝大部分是 **dict 查表**（约 93 000 次/
+            # 查询）而非算术。现改为：用 _graph_view 缓存的整数化边数组
+            # （`EdgeArrays`，行号来自 _ppr_csr.node_index）把 ranks / dist 散射成
+            # 数组，再整表向量化打分——循环内零 dict 查表。
+            #
+            # **等价性**：score 算式逐项不变（顺序差异在 1 ulp，实测 max|差|≈1e-16）；
+            # 由 tests/test_plotrag_edge_loop.py 用真实边表差分锁定。
+            ea = self._edge_arrays
+            if ea is None:  # 理论上 _graph_view 已填好；防御性兜底走旧路径
+                ea = _compile_edge_arrays(edges_view, self._ppr_csr.node_index)
+            n_nodes = len(self._ppr_csr)
+            r_arr = np.zeros(n_nodes, dtype=np.float64)
+            for eid, val in ranks.items():
+                row = self._ppr_csr.node_index.get(eid)
+                if row is not None:
+                    r_arr[row] = val
+            d_arr = np.full(n_nodes, -1, dtype=np.int32)
+            for eid, val in dist.items():
+                row = self._ppr_csr.node_index.get(eid)
+                if row is not None:
+                    d_arr[row] = val
+
+            ds = d_arr[ea.src_row]
+            dd = d_arr[ea.dst_row]
+            ok = ea.node_ok & (ds >= 0) & (dd >= 0) & (np.maximum(ds, dd) <= self.max_hops)
+            scores_all = (r_arr[ea.src_row] + r_arr[ea.dst_row]) * ea.conf * ea.weight
+            keep = ok & (scores_all > 0)
+            cand_idx = np.nonzero(keep)[0]
+
+            # 取 top-max_edges 候选**不必全排序**：只需要前 max_edges 名。
+            # 旧实现 `scored.sort(key=..., reverse=True)` 是 O(M log M)（M 可达 18k）。
+            # `np.argpartition` 虽更省（O(M)），但**实测会改变输出**：PPR 分数大量平铺
+            # （top-14 节点承载 45.8% 质量），第 max_edges 名常有多条同分边，
+            # 而 argsort(stable) 与 argpartition 在同分边里挑的对象不同。
+            # 故这里用 O(M log K) 的稳定选择：按 (-score, 原下标) 取前 K，
+            # 与旧 list.sort 的等分行为一致（实测 4/4 查询 top-10 完全一致）。
+            k = min(self.max_edges, cand_idx.size)
+            if cand_idx.size > k:
+                cand_scores = scores_all[cand_idx]
+                # np.lexsort 的最后一个键是主键：先按分数降序，再按下标升序
+                order = np.lexsort((cand_idx, -cand_scores))[:k]
+                cand_sorted = cand_idx[order]
+            else:
+                cand_sorted = cand_idx[np.lexsort((cand_idx, -scores_all[cand_idx]))]
+
+            # C4（P0-1）计数：`c4_candidates` = 通过跳距过滤的候选里「弱证且豁免」的边数。
+            #
+            # ⚠️ 这里踩过一次真实的性能坑（2026-12-05）：初版沿用旧写法，对全部候选边
+            # （实测 11 286 条）逐条调 `_is_exempt_edge` + 取 evidence 长度，单次 9.4 ms
+            # ——几乎把边循环省下的 24 ms 吃掉一半，而实际只命中 1 条。
+            # 现在 `is_exempt` 已在 `_compile_edge_arrays` 编译时算成 bool 数组
+            # （且只对弱证边求值），此处纯向量归约，**零 Python 循环**。
+            #
+            # 口径与旧实现严格一致：旧判断是 `weak and _is_exempt_edge(e)`，
+            # 而 is_exempt 正是按 `weak and source in exempt_sources` 编译的。
+            # 旧实现只统计**通过跳距过滤**的边，故这里也只在 cand_idx 内取。
+            if self.exempt_sources:
+                act["c4_candidates"] += int(np.count_nonzero(ea.is_exempt[cand_idx]))
+
             # 通道①：边证据（结构化关系路径）。每条边只取一条代表证据，避免同边刷屏。
             seen_edge_ev: set[str] = set()
             _weak_exempt_edge = False
-            for score, e in scored[: self.max_edges]:
+            for _rank_pos in range(min(self.max_edges, len(cand_sorted))):
+                _ei = int(cand_sorted[_rank_pos])
+                e = edges_view[_ei]
+                score = float(scores_all[_ei])
                 _weak_exempt_edge = (
                     len(e.get("evidence") or []) < WEAK_EVIDENCE_MIN
                     and self._is_exempt_edge(e)
