@@ -29,20 +29,19 @@ from collections import Counter
 from pathlib import Path
 
 from ..types import RetrievedChunk  # 复用检索块结构，便于统一渲染
-from .retrieval_trace import (
-    CHANNEL_ORDER,
-    ChannelSkipReason,
-    TraceCollector,
-    channel_of_block,
-    trace_path,
-)
 from .graph_ppr import (
     WEAK_EVIDENCE_MIN,
-    _is_exempt as _edge_is_exempt,
     build_adjacency,
     filter_edges,
     hop_distance,
     personalized_pagerank,
+)
+from .graph_ppr import (
+    _compile_csr,
+    _is_exempt as _edge_is_exempt,
+)
+from .graph_ppr import (
+    CSRGraph,
 )
 from .graph_store import (
     GraphStore,
@@ -55,6 +54,12 @@ from .relation_vocab import (
     RELATION_RULES_PROMPT,
     canonicalize_relation,
     vocab_prompt_block,
+)
+from .retrieval_trace import (
+    ChannelSkipReason,
+    TraceCollector,
+    channel_of_block,
+    trace_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -511,7 +516,7 @@ _EN_NOISE_TOKENS = {
     "It", "My", "Your", "His", "Her", "Its", "Our", "Their", "Sorry", "Listen",
     "Pardon", "Right", "Sure", "Look", "Come", "Wait", "Please", "Thank", "Thanks",
     "Good", "Great", "Alright", "Hey", "Hmm", "Mr", "Ms", "Madam", "Sir", "Mrs",
-    "Dr", "Just", "Let", "Don", "Not", "Are", "All", "Our", "For", "Maybe", "Even",
+    "Dr", "Just", "Let", "Don", "Not", "Are", "All", "For", "Maybe", "Even",
     "Perhaps", "Did", "Have", "Has", "Had", "Take", "Can", "Could", "Would", "Should",
     "One", "Everyone", "Everybody", "Everything", "Nothing", "Something", "Anything",
     "Though", "Although", "Still", "After", "Before", "Like", "Some", "Understood",
@@ -714,6 +719,10 @@ class PlotGraphRetriever:
         self._name_tokens_cache: dict[str, frozenset[str]] = {}
         # 过滤后的边表 + PPR 邻接 + hop 邻接，键为 (revision, min_confidence, include_weak)
         self._graph_view_cache: tuple[tuple, list[dict], tuple, dict[str, list[str]]] | None = None
+        # P1：与 _graph_view_cache 同步重建的预编译 CSR（PPR 的 numpy 内核输入）。
+        # 由 _graph_view() 在缓存失效时重新赋值，故它与 _graph_view_cache 同生命周期
+        # ——**两者必须一起更新**。_ppr() 保证先调 _graph_view() 再读本属性。
+        self._ppr_csr: CSRGraph | None = None
         # 查询侧实体扩展（默认 None = 关闭，行为与改动前逐位一致）。
         # 构造与白名单解析都在 plot_entity_expand.py；这里只持有引用。
         self.entity_expander = entity_expander
@@ -945,6 +954,11 @@ class PlotGraphRetriever:
 
         **P0-1 注意**：缓存键必须含 ``exempt_sources``——它改变过滤结果，漏进键会让
         改配置后仍读旧邻接（与 M7「Registry 漏传配置」是同一类静默失效）。
+
+        **P1（2026-12-05）**：PPR 改用 numpy/CSR 内核后，邻接表还要额外编译成 CSR
+        数组（23 345 边约 22 ms）。这份编译成本必须**也只该**付一次，故与邻接表同键
+        缓存；命中时 PPR 只剩个位数毫秒。缓存值因此是 4 元组，第 4 项是
+        ``graph_ppr.CSRGraph``。
         """
         key = (self.store.revision, float(self.min_confidence), bool(self.include_weak),
                self.exempt_sources)
@@ -960,6 +974,9 @@ class PlotGraphRetriever:
             exempt_sources=self.exempt_sources,
         )
         ppr_adj = build_adjacency(edges, min_confidence=0.0, include_weak=True)
+        # P1：CSR 与邻接同键缓存。编译一次 ~22 ms，之后每查询 PPR 从 200-570 ms
+        # 降到 ~10 ms；若每次重建 CSR，省下的时间会被重新吃掉一半。
+        self._ppr_csr = _compile_csr(ppr_adj[0], ppr_adj[1])
         hop_adj: dict[str, list[str]] = {}
         for src, nbrs in ppr_adj[0].items():
             hop_adj.setdefault(src, [])
@@ -1365,6 +1382,10 @@ class PlotGraphRetriever:
             max_iter=self.max_iter,
             adjacency=ppr_adj,
             seed_weights=seed_weights,
+            # P1：走 numpy/CSR 内核 + 已缓存的预编译 CSR。实测 3 种子场景
+            # 541 ms → 9.6 ms；排序与 dict 路径完全一致（数值差约 1e-17）。
+            csr=self._ppr_csr,
+            vectorized=True,
         )
 
     def _hop_distance(self, seeds: set[str], max_hops: int) -> dict[str, int]:
@@ -1879,7 +1900,7 @@ class PlotGraphRetriever:
         if not pool:
             return fused
         # numpy 只在此处惰性导入：默认关闭时本文件不引入该依赖的任何开销
-        import numpy as np  # noqa: PLC0415
+        import numpy as np
 
         qn = np.asarray(qvec, dtype=np.float32)
         qn = qn / (float(np.linalg.norm(qn)) or 1.0)

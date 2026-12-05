@@ -4,9 +4,27 @@
 
 设计（吸收 HippoRAG 2 的思路）：以链接命中的实体为种子集合、边权
 ``confidence × importance`` 为转移权重做无向化传播，多跳关联自然浮到前排；
-迭代至收敛或达到 max_iter。纯 Python，数百至数千条边时毫秒级。
+迭代至收敛或达到 max_iter。
+
+**实现分两层**（P1 性能改造，2026-12-05）：
+
+- :func:`build_adjacency` 产出 dict 邻接表——它是 hop BFS 的唯一输入，也是
+  「过滤口径唯一来源」的产物，**保持 dict 形态不变**；
+- :func:`_compile_csr` 把 dict 邻接表一次性编译成 CSR 数组，PPR 迭代跑在
+  numpy 上（``np.bincount`` 做按目标点的加权归约）。
+
+为什么必须向量化：图从 7.6k 边涨到 23 345 边后，纯 Python 迭代每次查询要
+做约 3340 万次 ``dict.get``；实测单次 PPR 215–568 ms，占检索总耗时 70%。
+向量化后同一图降到个位数毫秒。
+
+**数值契约**：向量化改变了浮点累加顺序，结果与 dict 版相差约 1e-17
+（机器精度），**排序逐位一致**（23k 边真实图上 top-50 完全同序）。
+回归契约因此锁定「排序与容差内数值」而非「逐位相等」——见
+``tests/test_plotrag_p0.py`` 与 ``tests/test_ppr_vectorized.py``。
 """
 from __future__ import annotations
+
+import numpy as np
 
 # 证据条数 < 2 的边视为「孤证」（抽取噪声风险高），默认不参与传播。
 WEAK_EVIDENCE_MIN = 2
@@ -111,6 +129,151 @@ def build_adjacency(
     return adj, deg
 
 
+class CSRGraph:
+    """邻接表的 CSR（行压缩）数组形态，供 PPR 在 numpy 上迭代。
+
+    为什么单独一个类而不是往 ``Adjacency`` 里塞数组：``Adjacency`` 是**跨模块公开
+    契约**（hop BFS 消费它的 dict 形态、调用方按 store 版本缓存它），改它的形状会
+    波及 6 个调用点。这里只做「同一份邻接数据的另一种表示」，两者可互相推导：
+
+    - :attr:`node_index`：节点名 → 行号；
+    - :attr:`row_ptr` / :attr:`col_idx` / :attr:`weights`：CSR 三段式；
+    - :attr:`inv_deg`：加权度的倒数（度 0 已钳成 1.0，避免除零）。
+
+    ``inv_deg`` 预先算好并**一次性**存下，是因为它在迭代的每一轮里都要参与
+    ``r * inv_deg``；把它留在循环外是把 20 轮 × 8966 次除法降成 1 次。
+    """
+
+    __slots__ = ("col_idx", "inv_deg", "node_index", "nodes", "row_ptr", "weights")
+
+    def __init__(
+        self,
+        nodes: list[str],
+        node_index: dict[str, int],
+        row_ptr: np.ndarray,
+        col_idx: np.ndarray,
+        weights: np.ndarray,
+        inv_deg: np.ndarray,
+    ) -> None:
+        self.nodes = nodes
+        self.node_index = node_index
+        self.row_ptr = row_ptr
+        self.col_idx = col_idx
+        self.weights = weights
+        self.inv_deg = inv_deg
+
+    def __len__(self) -> int:
+        return len(self.nodes)
+
+
+def _compile_csr(adj: dict[str, list[tuple[str, float]]], deg: dict[str, float]) -> CSRGraph:
+    """把 dict 邻接表编译成 :class:`CSRGraph`。
+
+    节点顺序取 ``adj`` 的插入序（Python dict 保序），因此**同一份邻接表每次编译
+    得到完全相同的数组**——PPR 的确定性依赖这一点（同样的输入必须给同样的输出）。
+
+    ``deg`` 里可能缺少某些邻居节点的条目（``build_adjacency`` 保证不会，但本函数
+    也被单独测试调用），故邻居侧用 ``deg.get(v, 1.0)``；度 <= 0 一律钳成 1.0。
+    """
+    nodes: list[str] = list(adj)
+    node_index: dict[str, int] = {n: i for i, n in enumerate(nodes)}
+
+    # 邻接表里作为目标出现、却不作为键存在的节点（防御性补齐：dict 邻接表理应是
+    # 对称闭合的，但外部构造的 adj 未必）。补在后面，保持已有节点序号不变。
+    for nbrs in adj.values():
+        for v, _w in nbrs:
+            if v not in node_index:
+                node_index[v] = len(nodes)
+                nodes.append(v)
+
+    n = len(nodes)
+    row_ptr = np.zeros(n + 1, dtype=np.int64)
+    cols: list[int] = []
+    ws: list[float] = []
+    for i, u in enumerate(nodes):
+        nbrs = adj.get(u, ())
+        for v, w in nbrs:
+            cols.append(node_index[v])
+            ws.append(float(w))
+        row_ptr[i + 1] = len(cols)
+
+    col_idx = np.asarray(cols, dtype=np.int64)
+    weights = np.asarray(ws, dtype=np.float64)
+
+    deg_arr = np.asarray([float(deg.get(u, 1.0)) for u in nodes], dtype=np.float64)
+    deg_arr = np.where(deg_arr <= 0.0, 1.0, deg_arr)
+    inv_deg = 1.0 / deg_arr
+
+    return CSRGraph(nodes, node_index, row_ptr, col_idx, weights, inv_deg)
+
+
+def _pagerank_on_csr(
+    csr: CSRGraph,
+    seeds: dict[str, float],
+    *,
+    damping: float,
+    max_iter: int,
+    tol: float,
+) -> dict[str, float]:
+    """在 CSR 上做 PPR 迭代（与 dict 版算式等价，仅累加顺序不同）。
+
+    单轮推演形如::
+
+        contrib = damping * r / deg          # 每节点流出量（度为 0 或 r<=0 时为 0）
+        out     = bincount(col, contrib[row] * weight)   # 按目标点归约
+        r_new   = (1 - damping) * seed + out
+
+    ``np.bincount` 的 ``minlength`` 保证输出长度恒为节点数（否则孤立节点会
+    让数组变短，下一轮广播维度就对不上）。
+
+    收敛判据用 ``sum(|r_new - r|)``（L1），与 dict 版逐项累加绝对差**同一定义**，
+    故两种实现会在同一轮停下——这让「迭代轮数一致」也成了可断言的性质。
+    """
+    n = len(csr)
+    total = sum(seeds.values()) or 1.0
+
+    seed_vec = np.zeros(n, dtype=np.float64)
+    # 落在图外的种子：dict 版会把它们补进结果（`if n not in r: r[n] = w/total`）。
+    # 向量化路径必须同口径，否则「种子里有、图里没有」的实体会被静默吞掉——
+    # 那会表现为「按名字搜到了实体，但它不贡献任何排序」，比报错更难查。
+    # 这类节点没有入边，故它是纯 teleport：每轮恒为 (1-damping) * seed。
+    outside: dict[str, float] = {}
+    for name, w in seeds.items():
+        i = csr.node_index.get(name)
+        if i is None:
+            outside[name] = float(w) / total
+        else:
+            seed_vec[i] = float(w) / total
+
+    r = seed_vec.copy()
+    teleport = (1.0 - damping) * seed_vec
+    row_ptr, col_idx, weights, inv_deg = (
+        csr.row_ptr, csr.col_idx, csr.weights, csr.inv_deg,
+    )
+    # 每条边的源点行号：边序与节点序对齐，故按 row_ptr 的差值展开一次即可。
+    # 放在循环外——它在迭代中不变，重复计算等于白做 20 遍。
+    edge_src = np.repeat(np.arange(n), np.diff(row_ptr))
+
+    for _ in range(max(1, max_iter)):
+        # 每节点流出量；r<=0 的节点（从未被激活）直接置 0，省掉无效乘法。
+        contrib = np.where(r > 0.0, damping * r * inv_deg, 0.0)
+        # 把每条边的贡献按其**源点**取值后按**目标点**累加。
+        out = np.bincount(
+            col_idx, weights=contrib[edge_src] * weights, minlength=n,
+        )
+        new_r = teleport + out
+        delta = float(np.abs(new_r - r).sum())
+        r = new_r
+        if delta < tol:
+            break
+
+    result = {name: float(r[i]) for i, name in enumerate(csr.nodes)}
+    if outside:
+        # 图外种子：与 dict 版一致，固定为 (1-damping)*归一化权重。
+        result.update({k: (1.0 - damping) * v for k, v in outside.items()})
+    return result
+
+
 def personalized_pagerank(
     edges: list[dict],
     seeds: dict[str, float],
@@ -123,6 +286,8 @@ def personalized_pagerank(
     adjacency: Adjacency | None = None,
     seed_weights: dict[str, float] | None = None,
     exempt_sources: frozenset[str] | None = None,
+    csr: CSRGraph | None = None,
+    vectorized: bool = False,
 ) -> dict[str, float]:
     """返回 ``{node: ppr_score}``。
 
@@ -137,13 +302,47 @@ def personalized_pagerank(
     - ``seed_weights``（P0-4/D1，默认 ``None``）：``{node: specificity}``，在**归一化之前**
       逐乘到种子上。用于压制高频泛种子（如「洞穴」「海盗」）对传播质量的稀释；
       未列出的种子乘数按 1.0 处理。``None`` 时不做任何加权；
+    - ``csr``（P1，默认 ``None``）：可选的预编译 CSR（见 :func:`_compile_csr`）。提供时
+      **直接复用**，跳过 ``adjacency``/``edges`` 的邻接构建；调用方应按图版本缓存它
+      （剧情图谱检索的 ``_graph_view`` 就是这么做的）；
+    - ``vectorized``（P1，默认 ``False``）：是否用 numpy 内核。**默认 False 保持旧行为**
+      ——既让调用方可以按需逐位回退，也让回归测试能拿两条路径互相差分；
     - 无可用边 / 无种子时原样返回 ``seeds``（调用方据此判断图谱路是否可用）。
 
-    **回归契约**：``seed_weights=None`` 且 ``exempt_sources=None`` 时，输出与改造前逐位一致
-    （由 ``tests/test_plotrag_p0.py`` 用全量真实边表做差分锁定）。
+    **回归契约（P1 起修订）**：``seed_weights=None`` 且 ``exempt_sources=None`` 时，
+    ``vectorized=False`` 的输出与改造前**逐位一致**（``tests/test_plotrag_p0.py``
+    用全量真实边表做差分锁定）；``vectorized=True`` 的输出与前者**排序完全一致、
+    数值差 < 1e-12**（``tests/test_ppr_vectorized.py``）。
+
+    为什么默认不开向量化：本函数的 dict 路径是「逐位一致」红线的参照实现，自动
+    切换会让回归归因变难。生产热路径（``plot_graph._ppr``）显式传
+    ``vectorized=True`` + 缓存的 ``csr``。
     """
     if not edges or not seeds:
         return dict(seeds)
+
+    # D1：种子在归一化前逐乘 specificity（未列出的按 1.0）。None 时完全跳过——保证逐位一致。
+    if seed_weights:
+        seeds = {n: w * float(seed_weights.get(n, 1.0)) for n, w in seeds.items()}
+
+    if vectorized:
+        if csr is None:
+            if adjacency is not None:
+                adj, deg = adjacency
+            else:
+                adj, deg = build_adjacency(
+                    edges, min_confidence=min_confidence, include_weak=include_weak,
+                    exempt_sources=exempt_sources,
+                )
+            if not adj:
+                return dict(seeds)
+            csr = _compile_csr(adj, deg)
+        elif len(csr) == 0:
+            return dict(seeds)
+        return _pagerank_on_csr(
+            csr, seeds, damping=damping, max_iter=max_iter, tol=tol,
+        )
+
     if adjacency is not None:
         adj, deg = adjacency
         nodes: set[str] = set(adj)
@@ -155,10 +354,6 @@ def personalized_pagerank(
         nodes = set(adj)
     if not nodes:
         return dict(seeds)
-
-    # D1：种子在归一化前逐乘 specificity（未列出的按 1.0）。None 时完全跳过——保证逐位一致。
-    if seed_weights:
-        seeds = {n: w * float(seed_weights.get(n, 1.0)) for n, w in seeds.items()}
 
     total = sum(seeds.values()) or 1.0
     r: dict[str, float] = {n: (seeds.get(n, 0.0) / total) for n in nodes}

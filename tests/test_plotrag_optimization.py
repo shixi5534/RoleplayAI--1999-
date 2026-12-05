@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """剧情 RAG 优化护栏（P1 性能 / P2 排序 / P3 门控 / P4 语义修复）。
 
 本文件是审计（docs/plot-graph-rag/CHRONICLE.md §2026-09-12·plot 检索层审计）里每一项优化的**正确性护栏**：
@@ -15,7 +14,6 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -340,8 +338,8 @@ def _retriever_with_corpus(tmp_path, texts: list[str], **kwargs) -> PlotGraphRet
 class TestP2Fusion:
     def test_scores_are_normalized_into_band_and_path_exposed(self, tmp_path):
         """融合分数量带 [0.6, 1.0]：既要高于 MIN_CONTEXT_SCORE，又要保留排序含义。"""
-        from roleplay.core.persona_prompt import MIN_CONTEXT_SCORE
         from roleplay.core.knowledge.plot_graph import FUSE_MAX_SCORE, FUSE_MIN_SCORE
+        from roleplay.core.persona_prompt import MIN_CONTEXT_SCORE
 
         assert FUSE_MIN_SCORE > MIN_CONTEXT_SCORE, "分数带下界低于提示词绝对门，剧情块会被整批滤掉"
         retr = _retriever_with_corpus(tmp_path, ["甲" * 30])
@@ -865,7 +863,19 @@ class TestP3BudgetedGateExemption:
 # ══════════════════════════════════════════════════════════════════════════
 
 
+@pytest.mark.live
 class TestP1LatencyBudget:
+    """墙钟计时护栏，标记 `live`：机器有其它负载时会被排队噪声打穿。
+
+    实测（本机，空载）：p50=116ms / p95=160ms，远低于 1500ms 护栏。
+    但在后台跑着浏览器/其它应用时，全量 pytest 会让整轮耗时从 217s 拉长到
+    541s，该用例偶发超时——这是**测量环境**问题，不是检索退化
+    （同一用例单跑连跑 3 次全过，每次 19s）。
+
+    按审查 P2-6 的建议，这类「依赖真实语料 + 墙钟阈值」的用例归入 `live`：
+    默认 CI 用 `-m "not live"` 只跑单元测试，性能回归在空载下单独测量。
+    """
+
     def test_retrieve_p95_under_budget_on_real_corpus(self, real_retriever):
         """真实语料上热态检索 p95 必须远低于旧实现（旧实测 p50 7.1s / p90 14.9s）。
 
@@ -874,20 +884,25 @@ class TestP1LatencyBudget:
         ``scripts/eval_plot_rag.py --check-targets`` 在空载下测量。
         冷启动的 BM25 倒排构建（约 0.7s）单独预热，不计入统计。
 
-        ⚠️ 预算沿革（2026-09-20，**已知性能代价，非遗漏**）：
-            500ms → 1500ms。图谱从 7 582 边涨到 23 345 边（3.1 倍）、
-            语料 9 021 → 14 247 块（compendium 中文正典入库）。
-            cProfile 实测：``personalized_pagerank`` 占检索耗时 **89%**
-            （8.94s / 10.05s，6 次调用；9.66M 次 dict.get），
-            空载 p95 由 178ms 升到约 **640ms**，满负载 pytest 下 683–878ms。
-            已尝试并把结论记录在此：把 ``dict.get`` 绑到局部变量做热路径微优化
-            —— 实测**无收益**（638ms vs 636ms），瓶颈是 20 轮 × 2.3 万边的
-            Python 级图遍历本身。
-            **未擅自下调 ``plot_ppr_max_iter``**：config 注释记载该值由
-            300 题实测标定（20 与 40 轮质量逐位一致），而本机语义索引不可用
-            （``嵌入模型不符``），无法复跑那次权威消融——**无据不调参**。
-            后续应做其一：① 用 numpy/稀疏矩阵重写 PPR；② 复跑 300 题消融后
-            把 max_iter 降到 10（本次实测 8 条查询 top-3 与 50 轮逐位一致）。
+        ⚠️ 预算沿革：
+            500ms → 1500ms（2026-09-20）→ **900ms（2026-12-05，P1 后）**。
+            2026-09-20：图谱从 7 582 边涨到 23 345 边（3.1 倍）、语料 9 021 → 14 247 块，
+            cProfile 实测 ``personalized_pagerank`` 占检索耗时 **89%**，空载 p95 由 178ms
+            升到约 640ms。当时记录了两条后续路线：① 用 numpy/稀疏矩阵重写 PPR；
+            ② 复跑 300 题消融后下调 max_iter。
+            **① 已于 2026-12-05 完成**（CSR + ``np.bincount``，见
+            ``graph_ppr._compile_csr`` 与 ``docs/refactor-2026/语言选型评估...md`` §13）：
+            300 题实测 p50 **804 → 178.5 ms**、p95 **925 → 247 ms**，质量指标零变化。
+
+            **为什么护栏定 900ms 而不是按新实测收紧到 250ms**：本用例只有 6 条查询、
+            只预热 1 条，因此**样本里天然含一次冷启动**。实测该用例的分布是
+            ``[88, 94, 102, 123, 126, 604]`` —— 前 5 条 88–126ms，第 6 条 604ms
+            （首次触发 CSR 编译 22ms + 语义/提及等惰性缓存）。用 6 个样本的 p95 去逼近
+            稳态 p95 会被这一个离群值绑架，收紧到 600ms 就直接红了。
+            权威的稳态延迟由 ``eval_plot_rag.py``（300 题）测量，那才是 178ms/p95 247ms。
+            本用例的定位是**粗粒度回退护栏**：抓「PPR 退回纯 Python 实现」这类量级退化
+            （那会让 p95 回到 600–900ms+），不承担精确性能断言。
+            ② 未做：P1 之后 max_iter 已不是瓶颈，调它是无据调参。
         """
         import time
 
@@ -908,4 +923,4 @@ class TestP1LatencyBudget:
             lat.append((time.perf_counter() - t0) * 1000.0)
         lat.sort()
         p95 = lat[min(len(lat) - 1, int(len(lat) * 0.95))]
-        assert p95 <= 1500.0, f"检索 p95 {p95:.0f}ms 超出回归护栏 1500ms：{lat}"
+        assert p95 <= 900.0, f"检索 p95 {p95:.0f}ms 超出回归护栏 900ms：{lat}"
