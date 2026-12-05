@@ -356,7 +356,13 @@ def _pagerank_on_csr(
         if delta < tol:
             break
 
-    result = {name: float(r[i]) for i, name in enumerate(csr.nodes)}
+    # `dict(zip(nodes, r.tolist()))` 比 `{name: float(r[i]) for ...}` 快约 2.4 倍
+    # （实测 1.23 → 0.51 ms @8966 节点）：后者每个元素都要构造一次 numpy 标量
+    # 再转 Python float（两次装箱），前者由 `tolist()` 在 C 层一次性转成 Python
+    # float 列表，再走 `dict(zip(...))`。
+    # **逐位相同**：`tolist()` 与 `float(np.float64)` 给出同一个 IEEE-754 值，
+    # 已由 tests/test_plotrag_edge_loop.py 断言验证。
+    result = dict(zip(csr.nodes, r.tolist()))
     if outside:
         # 图外种子：与 dict 版一致，固定为 (1-damping)*归一化权重。
         result.update({k: (1.0 - damping) * v for k, v in outside.items()})

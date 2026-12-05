@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import logging
 import math
@@ -1700,12 +1701,21 @@ class PlotGraphRetriever:
             # targets: 种子给 1.0+（seed_factor=1.0），PPR top 邻居按 rank 竞争（0.5）。
             if top_chunks > 0:
                 targets = {eid: 1.0 + float(ranks.get(eid, 0.0)) for eid in seeds}
-                for eid, rank in sorted(
-                    ranks.items(), key=lambda kv: kv[1], reverse=True
-                ):
-                    if len(targets) >= 4:
-                        break
-                    if eid not in targets and rank > 0:
+                # 只补到 4 个 target，**不必对全部 8966 个节点排序**。
+                # 旧写法 `sorted(ranks.items(), ...)` 是立即求值的：即使
+                # `len(seeds) >= 4` 导致循环第一轮就 break，排序也已经白做完了
+                # （实测 1.61 ms）。改用 heapq.nlargest 取所需个数：
+                #   - 等价性：nlargest 在等值时保持迭代序，与 sorted 稳定排序一致；
+                #   - `v > 0` 与 `eid not in targets` 直接放进生成器过滤，
+                #     故 nlargest 只看到候选，不会把种子/零分节点算进 top-k。
+                _need = 4 - len(targets)
+                if _need > 0:
+                    for eid, rank in heapq.nlargest(
+                        _need,
+                        ((e, v) for e, v in ranks.items()
+                         if e not in targets and v > 0),
+                        key=lambda kv: kv[1],
+                    ):
                         targets[eid] = float(rank)
                 mention_items = self._mention_channel(targets)
 

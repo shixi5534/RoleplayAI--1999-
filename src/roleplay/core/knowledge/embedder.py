@@ -25,7 +25,9 @@ import hashlib
 import logging
 import re
 import threading
+import time
 from abc import ABC, abstractmethod
+from contextlib import suppress
 from typing import List
 
 import httpx
@@ -140,6 +142,9 @@ class OllamaEmbedder(EmbedderPort):
         # → _get_sync_client，若共用 self._lock（threading.Lock 不可重入）会当场死锁。
         self._sync_lock = threading.Lock()
         self._closed = False
+        # 查询嵌入的短期缓存与单飞状态（审查：同轮复用，见 aembed_query）
+        self._query_cache: dict[str, tuple[float, List[float]]] = {}
+        self._query_inflight: dict[str, asyncio.Future] = {}
 
     def _get_client(self) -> httpx.AsyncClient:
         try:
@@ -191,7 +196,7 @@ class OllamaEmbedder(EmbedderPort):
                 )
                 resp.raise_for_status()
                 data = resp.json()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 raise RuntimeError(f"Ollama 嵌入调用失败：{exc}") from exc
             if not isinstance(data, dict):
                 raise RuntimeError("Ollama 嵌入响应格式非法")
@@ -223,7 +228,7 @@ class OllamaEmbedder(EmbedderPort):
                 )
                 resp.raise_for_status()
                 data = resp.json()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 raise RuntimeError(f"Ollama 嵌入调用失败：{exc}") from exc
             if not isinstance(data, dict):
                 raise RuntimeError("Ollama 嵌入响应格式非法")
@@ -286,10 +291,100 @@ class OllamaEmbedder(EmbedderPort):
         return await self._acall(items)
 
     def embed_query(self, text: str) -> List[float]:
-        return self._call([self._prefixed(text, "search_query")])[0]
+        """同步查询嵌入：只走 TTL 缓存 + 直连，**刻意不参与单飞**。
+
+        ⚠️ 为什么同步路径不能读 ``_query_inflight``（重要，改动前必读）：
+        ``_query_inflight`` 里存的是 ``loop.create_future()``，**绑定创建它的那个
+        事件循环**。自 2026-12-05 起 lore（异步）与剧情层（同步、跑在
+        ``asyncio.to_thread`` 的线程里）**共用同一个 OllamaEmbedder 实例**
+        （进程级复用，见 ``build_embedder``），两者会同时打到本对象。
+
+        若本方法也去做单飞，就会出现：同步调用拿到异步循环留下的 Future →
+        ``await``/``shield`` 它 → 抛「Future attached to a different loop」。
+        这个错误只在**并发**时偶发，单测很难稳定复现，属于典型的环境依赖 bug。
+
+        故本方法的跨路径协同**只通过 TTL 缓存**（纯数据、无循环绑定）：
+        异步路径先完成时，同步路径直接命中缓存——这才是复用的收益所在。
+        保留直连兜底（缓存未命中就自己发），保证同步路径永不依赖事件循环。
+        """
+        cached = self._query_cache_get(text)
+        if cached is not None:
+            return list(cached)
+        vec = self._call([self._prefixed(text, "search_query")])[0]
+        self._query_cache_put(text, vec)
+        return vec
 
     async def aembed_query(self, text: str) -> List[float]:
-        return (await self._acall([self._prefixed(text, "search_query")]))[0]
+        """查询侧嵌入，带**同轮复用**（审查：回复延迟实测补充项 1）。
+
+        同一句话在一轮对话里会被嵌入多次：知识库两路检索各一次、用户画像一次。
+        实测三次并发请求一起发给 Ollama，单次只要 0.1–0.4 秒的调用被拖到 0.6–3.9 秒，
+        偶发 10 秒级尖峰——因为 Ollama 在 CPU 上并行跑三个同样的推理。
+
+        这里做两件事：
+        1. 短期结果缓存（TTL 秒级）：第二次以后直接命中，不再发请求；
+        2. 单飞（single-flight）：同一句话的并发调用共享**同一个** HTTP 请求。
+        两者合起来把「每轮 3 次嵌入」压成「每轮 1 次」，且不改变语义——
+        同一模型对同一文本的输出是确定的。
+        """
+        key = text or ""
+        cached = self._query_cache_get(key)
+        if cached is not None:
+            return list(cached)
+        # 单飞：已有同文本在途请求就等它，不重复发
+        inflight = self._query_inflight.get(key)
+        if inflight is not None:
+            try:
+                return list(await asyncio.shield(inflight))
+            except Exception:  # noqa: BLE001
+                # 在途请求失败：退回自己发一次，保持原有「失败即报错」语义
+                pass
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        self._query_inflight[key] = fut
+        try:
+            prefixed = self._prefixed(key, "search_query")
+            vec = (await self._acall([prefixed]))[0]
+            if not fut.done():
+                fut.set_result(vec)
+            self._query_cache_put(key, vec)
+            return list(vec)
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+                # 防止 "Future exception was never retrieved" 噪声
+                fut.exception()
+            raise
+        finally:
+            self._query_inflight.pop(key, None)
+
+    # ── 查询嵌入的短期缓存 / 单飞状态 ──
+    # TTL 取 30 秒：一轮对话的检索都在秒级内完成，30 秒足以覆盖「同轮三次」，
+    # 又不会让用户改了输入后仍拿到旧向量（键是文本本身，改字即换键，实际更安全）。
+    _QUERY_TTL = 30.0
+    _QUERY_CACHE_MAX = 256
+
+    def _query_cache_get(self, text: str) -> List[float] | None:
+        key = text or ""
+        with self._lock:
+            hit = self._query_cache.get(key)
+            if hit is None:
+                return None
+            ts, vec = hit
+            if (time.monotonic() - ts) > self._QUERY_TTL:
+                self._query_cache.pop(key, None)
+                return None
+            return vec
+
+    def _query_cache_put(self, text: str, vec: List[float]) -> None:
+        key = text or ""
+        with self._lock:
+            if len(self._query_cache) >= self._QUERY_CACHE_MAX:
+                # 简单淘汰：清掉最早插入的一批（查询向量很短，重建代价低）
+                drop = max(1, self._QUERY_CACHE_MAX // 4)
+                for k in list(self._query_cache)[:drop]:
+                    self._query_cache.pop(k, None)
+            self._query_cache[key] = (time.monotonic(), list(vec))
 
     @property
     def dim(self) -> int:
@@ -304,23 +399,67 @@ class OllamaEmbedder(EmbedderPort):
         return f"ollama:{self._model}"
 
 
+# ── 进程级嵌入器缓存（2026-12-05，P1c）──────────────────────────────────
+# 为什么必须进程级复用（实测教训）：
+#   ``build_knowledge_base`` 与 ``build_plot_registry`` 各自调 ``build_embedder``，
+#   在生产配置下（两者都是 bge-m3）会得到**两个不同的 OllamaEmbedder 实例**。
+#   而 TTL 缓存与并发单飞都是**实例私有**的，于是：
+#     - lore 走实例 A 的 ``aembed_query``（异步单飞）
+#     - plot 在 ``to_thread`` 里走实例 B 的 ``embed_query``（同步）
+#   两边同时 miss → **同一句话每轮被嵌入 2 次**，并发打到本地 Ollama。
+#   实测（bge-m3 本地 CPU）：单次 137.7 ms，并发两个相同请求 195.2 ms
+#   （+57.5 ms / +42%）。修掉它省的是这部分真实延迟。
+#
+# 复用键必须含 (model, base_url)：剧情层可以用 ``plot_embed_model`` 与全局
+# 不同（M8 教训：lore 库向量是 768 维 nomic，剧情用 1024 维 bge-m3），
+# 键少了就会把两个不同模型错并成一个。
+_EMBEDDER_CACHE: dict[tuple[str, str, str], EmbedderPort] = {}
+_EMBEDDER_CACHE_LOCK = threading.Lock()
+
+
+def clear_embedder_cache() -> None:
+    """清空进程级嵌入器缓存（仅供测试 / 配置热切换时使用）。
+
+    生产路径不需要调用它：配置变更会走新的 (model, base_url) 键，自然不命中旧项。
+    但**测试必须能在用例间清空**，否则前一个用例的实例（及其连接池、TTL 缓存）
+    会泄漏到后一个用例，让"是否复用"的断言变得不可靠。
+    """
+    with _EMBEDDER_CACHE_LOCK:
+        _EMBEDDER_CACHE.clear()
+
+
 def build_embedder(settings: Settings | None = None) -> EmbedderPort:
-    """按配置构建嵌入器：优先 Ollama，探测不可用时回退 hashing。"""
+    """按配置构建嵌入器：优先 Ollama，探测不可用时回退 hashing。
+
+    **同 (kind, model, base_url) 在进程内只建一次**（见 ``_EMBEDDER_CACHE`` 注释）。
+    这样 ``build_knowledge_base`` 与剧情层共用同一个实例，TTL 缓存与单飞才真正
+    跨通道生效——否则同一句话每轮被嵌入两次。
+    """
     s = settings or get_settings()
     if s.embedder == "ollama":
         base = s.ollama_base_url or s.llm_base_url or "http://localhost:11434"
         # llm_base_url 常带 OpenAI 兼容后缀 /v1，但 /api/embed 是 Ollama 原生接口，
         # 直接拼接会得到 /v1/api/embed → 404，这里剥离后缀。
         base = re.sub(r"/v1/?$", "", base.rstrip("/"))
+        key = ("ollama", str(s.embed_model), base)
+        with _EMBEDDER_CACHE_LOCK:
+            cached = _EMBEDDER_CACHE.get(key)
+        if cached is not None:
+            # 命中：不再探测、不再打日志（探测会真的发一次 /api/embed 请求——
+            # 实测每次新建实例都会多一次"维度探测"往返，复用后这笔也省掉）。
+            with suppress(Exception):
+                object.__setattr__(s, "embed_dim", cached.dim)
+            return cached
+
         emb = OllamaEmbedder(model=s.embed_model, base_url=base, timeout=60.0)
         try:
             _ = emb.dim  # 触发探测（冷启动阶段完成维度探测，失败直接回退 hashing）
             logger.info("嵌入器：使用 Ollama (%s, dim=%d)", s.embed_model, emb.dim)
             # 探测到的真实维度同步回配置，供下游组件保持一致（frozen 配置做受控写回）
-            try:
+            with suppress(Exception):
                 object.__setattr__(s, "embed_dim", emb.dim)
-            except Exception:  # noqa: BLE001
-                pass
+            with _EMBEDDER_CACHE_LOCK:
+                _EMBEDDER_CACHE[key] = emb
             return emb
         except Exception as exc:  # noqa: BLE001
             logger.error(
@@ -331,6 +470,16 @@ def build_embedder(settings: Settings | None = None) -> EmbedderPort:
             hashing = HashingEmbedder(dim=s.embed_dim)
             hashing._degraded = True
             hashing._degraded_reason = f"ollama_probe_failed: {exc}"
+            # 降级实例**刻意不进缓存**：它是故障态产物，若缓存了，Ollama 恢复后
+            # 本进程就再也拿不到真嵌入器（除非重启），语义检索会永久静默失效。
             return hashing
+    key = ("hashing", str(s.embed_dim), "")
+    with _EMBEDDER_CACHE_LOCK:
+        cached = _EMBEDDER_CACHE.get(key)
+        if cached is not None:
+            return cached
     logger.info("嵌入器：使用 hashing（离线兜底）")
-    return HashingEmbedder(dim=s.embed_dim)
+    hashing = HashingEmbedder(dim=s.embed_dim)
+    with _EMBEDDER_CACHE_LOCK:
+        _EMBEDDER_CACHE[key] = hashing
+    return hashing
