@@ -1,0 +1,37 @@
+{
+  "name": "roleplay-frontend-v3",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test": "vitest run",
+    "qa:smoke": "node scripts/qa-smoke.mjs",
+    "qa:e2e": "node scripts/qa-e2e.mjs",
+    "qa:write": "node scripts/qa-write-ops.mjs",
+    "qa:a11y": "node scripts/qa-a11y.mjs",
+    "qa:looks": "node scripts/qa-looks.mjs",
+    "qa:perf": "node scripts/qa-perf.mjs dist after"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.5",
+    "@fontsource/cormorant-garamond": "^5.2.5",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^9.0.3",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.49.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  }
+}

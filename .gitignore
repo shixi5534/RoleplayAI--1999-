@@ -93,6 +93,14 @@ desktop/out/
 # 沉浸式前端 V2
 frontend-v2/node_modules/
 frontend-v2/dist/
+frontend-v3/node_modules/
+frontend-v3/dist/
+frontend-v3/.npm-cache/
+frontend-v3/.tmp-esbuild/
+frontend-v3/npm-install.log
+frontend-v3/typecheck.log
+frontend-v3/build.log
+frontend-v3/qa-*.log
 #   运行期检索埋点（M-11）：默认关；开启时按轮追加，属运行产物不入库
 data/knowledge/_audit/retrieval_trace/
 
@@ -145,7 +153,7 @@ data/knowledge/_audit/*/l3_answers/_parts/
 #   r11 影子图的完整干跑副本（215 MB，与 data/compendium_rag/ 同构）。
 #   它是 P10 修复计划里「真图未动」的证据物，但属**可再生派生物**：
 #   由 data/compendium_rag/ + 三条 merge/alias 修复重放即可重建，故不入库。
-#   （口径见 docs/compendium-rag/P10修复计划_CBI收口.md「影子图 scratch_r12」一节）
+#   （口径见 docs/compendium-rag/P10修复计划_CBI收口.md「影子图 scratch_r12」一节；该文档 2026-12-17 已归档至 backups/docs-20261217-pre-compress/）
 /scratch_r12/
 #   本机沙箱 ACL / 权限排障报告（DSH 环境产物，与项目内容无关）
 /_acl-recovery/
@@ -162,3 +170,6 @@ data/knowledge/_audit/*/l3_answers/_parts/
 /_archive/agent-tmp-*.tar.gz
 /_archive/knowledge-archive-*.tar.gz
 /_archive/scratch-r12-*.tar.gz
+
+# Graphify 知识图谱产物（可重建）
+graphify-out/

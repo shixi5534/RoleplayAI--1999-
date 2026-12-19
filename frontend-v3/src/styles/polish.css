@@ -1,0 +1,444 @@
+/* ════════════════════════════════════════════════════════════════════
+   V3 polish pass · "细节" layer  (2026-12-17)
+   ────────────────────────────────────────────────────────────────────
+   第三轮视觉改版（theme-1999.css）把配色换成了 1999 官网的语言；这一层
+   只做「细节」，不改任何结构类名 / 布局尺寸 / 断点，QA 选择器全部不变。
+
+   仍是「只覆盖不重构」，对应官网实测到的细节：
+     1. 标题首字放大（News → N 巨大 + ews 小号）
+     2. 细描边胶囊 tab + 激活项只加 1px 铜色下划线（News 的 LATEST…）
+     3. 卡片：无圆角、发丝线、黑纸 —— 把抽屉里遗留的 14~19px 圆角/亮棕
+        渐变统一压回 2px 直角 + 近黑底（官网全站没有圆角卡片）
+     4. hover 语法：整块/箭头向右微移 4~6px；列表行 hover 文字转铜
+     5. 新闻列表左侧两条平行细竖线（starter 列表）
+     6. 舞台四角小字加铜色菱形角标
+     7. 动效时长对齐官网（入场 0.4~0.5s，ease-out 长尾），focus 铜描边
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 标题：首字放大 + 铜色 ─────────────────────────────────────── */
+
+.drawer-title h2::first-letter,
+.subsection-heading h3::first-letter,
+.voice-overview-head h3::first-letter,
+.profile-name-block h3::first-letter {
+  color: var(--s-copper);
+  font-size: 1.24em;
+  line-height: 0.9;
+}
+
+.chat-welcome h2::first-letter {
+  color: var(--s-copper);
+  font-size: 1.22em;
+}
+
+/* 抽屉内小节标题的字距再收紧一点，贴近官网的标题节奏 */
+.drawer-title h2,
+.subsection-heading h3 {
+  letter-spacing: 0.03em;
+}
+
+/* ── 2. tab：细描边胶囊，激活只留一条 1px 铜下划线 ───────────────── */
+
+.tab-bar {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--s-hair);
+  border-radius: 999px;
+  background: transparent;
+}
+
+.tab-bar button {
+  position: relative;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--s-paper-dim);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  background: transparent;
+  transition:
+    color 220ms ease,
+    background 220ms ease;
+}
+
+.tab-bar button:hover {
+  color: var(--s-paper);
+  background: rgba(233, 220, 205, 0.045);
+}
+
+.tab-bar button.is-active {
+  color: var(--s-copper);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tab-bar button.is-active::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 3px;
+  height: 1px;
+  background: var(--s-copper);
+  opacity: 0.9;
+}
+
+/* ── 3. 圆角统一：官网没有圆角卡片 ───────────────────────────────── */
+
+.tab-bar,
+.channel-card,
+.upload-zone,
+.upload-icon,
+.doc-wrap,
+.doc-icon,
+.doc-actions button,
+.hit-card,
+.inline-empty,
+.search-examples button,
+.source-item a,
+.feature-intro,
+.feature-intro-icon,
+.web-form-card,
+.web-progress,
+.web-result,
+.result-check,
+.current-engine-card,
+.model-note-card,
+.model-tech-card,
+.step-number,
+.provider-card,
+.provider-icon,
+.plan-card,
+.plan-icon,
+.test-result,
+.test-result > span,
+.global-confirm,
+.voice-overview-card,
+.voice-offline-warning,
+.voice-stats-row,
+.preference-list,
+.preference-icon,
+.voice-plan-tip,
+.voice-preview-box,
+.voice-online-badge,
+.temperature-card,
+.data-action-card,
+.data-action-card > span,
+.about-card,
+.about-mark,
+.profile-cover,
+.profile-greeting,
+.character-list-item,
+.subsection-count,
+.settings-icon {
+  border-radius: 2px;
+}
+
+.active-companion-pill {
+  border-radius: 999px;
+}
+
+/* 抽屉里的图标块：从「亮棕渐变圆角块」改回黑纸 + 铜描边 */
+.drawer-icon {
+  box-shadow: none;
+}
+
+/* ── 4. 三张「主卡片」：亮棕渐变 → 黑纸 + 铜色角晕 + 顶部发丝铜线 ── */
+
+.profile-cover,
+.current-engine-card,
+.voice-overview-card {
+  border: 1px solid var(--s-hair-strong);
+  background:
+    radial-gradient(ellipse 70% 90% at 100% 0%, rgba(219, 111, 57, 0.17), transparent 68%),
+    radial-gradient(ellipse 60% 70% at 0% 110%, rgba(181, 88, 41, 0.1), transparent 72%),
+    linear-gradient(160deg, #0d0b0a, #070606 72%);
+  box-shadow: none;
+}
+
+.profile-cover::after,
+.current-engine-card::before,
+.voice-overview-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 18px;
+  width: 56px;
+  height: 1px;
+  background: var(--s-copper);
+  pointer-events: none;
+}
+
+/* 选中态：从「亮棕径向渐变」改为「铜描边 + 极淡铜晕 + 左侧铜竖线」 */
+.channel-card.is-on,
+.provider-card.is-selected,
+.plan-card.is-selected {
+  border-color: var(--s-hair-copper);
+  background: linear-gradient(90deg, rgba(219, 111, 57, 0.1), rgba(219, 111, 57, 0.015) 70%);
+  box-shadow: none;
+}
+
+.channel-card.is-on::before,
+.provider-card.is-selected::before,
+.plan-card.is-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--s-copper);
+  pointer-events: none;
+}
+
+/* 其余小卡：hover 只换铜边，不做上浮 */
+.channel-card:hover:not(:disabled),
+.provider-card:hover,
+.plan-card:hover:not(:disabled) {
+  transform: none;
+  border-color: var(--s-hair-copper);
+}
+
+/* 上传区：虚线铜框 + 黑底 */
+.upload-zone {
+  border: 1px dashed var(--s-hair-copper);
+  background: rgba(10, 9, 8, 0.6);
+}
+
+/* ── 5. hover 语法：向右微移 4~6px（官网 first-4-3 / character-left） ─ */
+
+/* 选中态左侧铜竖线需要定位上下文（plan-card 原本是 static） */
+.plan-card {
+  position: relative;
+}
+
+.starter-card:hover .starter-arrow {
+  color: var(--s-copper);
+  transform: translateX(6px);
+}
+
+.starter-card:hover .starter-copy b {
+  color: var(--s-copper);
+}
+
+.followup-list button svg {
+  transition: transform 240ms ease;
+}
+
+.followup-list button:hover svg {
+  transform: translateX(4px);
+}
+
+.nav-item:hover .nav-chevron {
+  opacity: 0.9;
+  color: var(--s-copper);
+  transform: translateX(4px);
+}
+
+.nav-chevron {
+  transition:
+    transform 240ms ease,
+    opacity 240ms ease,
+    color 240ms ease;
+}
+
+.nav-item:hover {
+  color: var(--s-copper);
+}
+
+.stage-look-link:hover svg {
+  transform: translateX(4px);
+}
+
+.stage-look-link svg {
+  transition: transform 240ms ease;
+}
+
+.new-chat-btn:hover .new-chat-spark,
+.stage-mood-line .text-link:hover svg,
+.message-actions button:hover svg {
+  transform: translateX(3px);
+}
+
+.new-chat-spark,
+.stage-mood-line .text-link svg,
+.message-actions button svg {
+  transition: transform 240ms ease;
+}
+
+/* ── 6. 「不妨从这里开始」：官网 News 列表 —— 左侧两条平行细竖线 ──── */
+
+.starter-list {
+  position: relative;
+  padding-left: 14px;
+}
+
+.starter-list::before,
+.starter-list::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  pointer-events: none;
+}
+
+.starter-list::before {
+  left: 0;
+  background: var(--s-hair);
+}
+
+.starter-list::after {
+  left: 5px;
+  background: var(--s-hair);
+}
+
+/* ── 7. 舞台四角小字：加铜色菱形角标，字距再放开 ────────────────── */
+
+.scene-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: rgba(233, 220, 205, 0.6);
+  letter-spacing: 0.26em;
+}
+
+.scene-caption-left::before,
+.scene-caption-right::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  background: var(--s-copper);
+  transform: rotate(45deg);
+  opacity: 0.85;
+}
+
+/* chapter-card 的 ACT I 用铜色，分隔线缩短一点更「印刷」 */
+.chapter-card i {
+  width: 22px;
+  background: var(--s-hair-copper);
+}
+
+.chapter-card small {
+  color: #8b7c6c;
+}
+
+/* ── 8. 动效：对齐官网的入场时长（400~480ms，ease-out 长尾） ──────── */
+
+@keyframes polishRise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+
+.message,
+.followups {
+  animation: polishRise 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.speech-bubble {
+  animation: bubbleIn 480ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.drawer-backdrop {
+  animation-duration: 240ms;
+}
+
+.drawer-panel {
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stage-popover {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 按下反馈：主按钮轻微压暗，胶囊按钮不位移 */
+.btn-primary:not(:disabled):active,
+.send-btn:not(:disabled):active,
+.dock-primary:active,
+.looks-footer .btn-primary:not(:disabled):active {
+  filter: brightness(0.9);
+}
+
+.btn-soft:not(:disabled):active,
+.btn-ghost:not(:disabled):active,
+.starter-card:active,
+.followup-list button:active,
+.new-chat-btn:active {
+  filter: brightness(0.94);
+}
+
+/* 输入框聚焦：铜描边 + 一圈很淡的铜晕 */
+.composer-card:focus-within {
+  border-color: var(--s-hair-copper);
+  box-shadow:
+    0 0 0 1px var(--s-hair-copper),
+    0 0 26px rgba(219, 111, 57, 0.1);
+}
+
+/* ── 9. 焦点环 / 滚动条 / 选区：统一成铜 ─────────────────────────── */
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="switch"]:focus-visible {
+  outline: 1px solid var(--s-copper);
+  outline-offset: 3px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(219, 111, 57, 0.26);
+  background-clip: padding-box;
+  border-radius: 20px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(219, 111, 57, 0.55);
+  background-clip: padding-box;
+}
+
+/* ── 10. 造型衣橱：卡片直角与 chat 面板一致 ───────────────────────── */
+
+.look-card,
+.looks-footer {
+  border-radius: 2px;
+}
+
+.look-card:hover .look-emblem {
+  border-color: var(--s-copper);
+}
+
+.look-card.is-active::after {
+  left: 14px;
+  width: 40px;
+}
+
+/* ── 11. 减少动态：polish 层的入场动画直接不播 ───────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .message,
+  .followups,
+  .speech-bubble {
+    animation: none;
+  }
+}
+
+.app-shell.reduce-motion .message,
+.app-shell.reduce-motion .followups,
+.app-shell.reduce-motion .speech-bubble {
+  animation: none;
+}
