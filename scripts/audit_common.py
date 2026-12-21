@@ -45,11 +45,14 @@ V9P4_GRAPH_SHA16 = "fb7322dd4f558e7c"
 # （P7 全量复审报告 §9 待裁决第④条）；提案 data/compendium_rag/repairs_v10/proposal.json，
 # 取证 chunk activity__35101_绿松石蛇俱乐部:17.1.1 全文无「包含」。
 V9P5_GRAPH_SHA16 = "911bb538160db80e"
+# v10 增量（2026-12-21）：并入 1,538 块新剧情（70 章）的实体/关系，22,855 实体 / 59,272 边。
+# 旧锚点 911bb538160db80e 仍是 v9 历史快照（7,033/27,110）——比对 v9 读数时显式传 expect=V9P5_GRAPH_SHA16。
+V10_INCREMENTAL_20261221_SHA16 = "ba10c05a9b128e31"
 # 现行审查锚点。**v8/v9 不得混用**：拿旧图跑新闸门、或拿新图对旧基线，
 # 都会把「图谱变了」误读成「检索/生成变了」。要比 v8 就显式传 expect=V8_GRAPH_SHA16。
 # 注意：P4–P7 四份验收报告与 2026-10-10 记分卡绑的是 V9P4（fb7322dd…），
 # 它们记录的是 r11 落盘前的图状态，属历史，不得与 r11 之后的读数混表。
-FROZEN_GRAPH_SHA16 = V9P5_GRAPH_SHA16
+FROZEN_GRAPH_SHA16 = V10_INCREMENTAL_20261221_SHA16
 V8_RETRIEVAL_ENV = {
     "CMPRAG_LEX_WEIGHT": "1.0",
     "CMPRAG_RRF_K": "1",
