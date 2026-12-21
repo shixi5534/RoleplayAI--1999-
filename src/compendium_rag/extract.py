@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """云端 LLM 实体/关系抽取（含内容哈希幂等缓存）。
 
 提示词设计依据（``tmp_probe/scan_format.py`` 全量扫描结论）：
@@ -90,6 +89,84 @@ class ExtractedRelation:
     confidence: float = 0.0
 
 
+# 关系端点的**字段别名**容错（2026-12-14 加）。
+#
+# 提示词要求 `src`/`dst`，但实测不同模型对同一份提示词的服从度差异很大：
+#   kimi-k2.6        → src/dst        （符合要求）
+#   glm-5.3-flash    → source/target  （自创字段名）
+#   deepseek 系列     → from/to / subject/object 等变体
+#
+# 原先 `from_dict` 只读 `src`/`dst`，别名形态会让 **relations 全部静默变空**
+# （entities 正常、relations=0，看起来像"该片段没有关系"而不是"解析失败"）——
+# 这是最危险的一类故障：图建出来了、检索不报错、只是关系全丢。
+# 故这里显式接受常见别名，未知字段仍原样缺失（不猜测）。
+_REL_SRC_KEYS = ("src", "source", "from", "subject", "head", "source_entity")
+_REL_DST_KEYS = ("dst", "target", "to", "object", "tail", "target_entity")
+
+
+def _first_str(d: dict, keys: tuple[str, ...]) -> str:
+    """按候选键顺序取第一个非空字符串（缺失/None/非字符串一律跳过）。"""
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, str) and v.strip():
+            return v
+    return ""
+
+
+def _relation_from_dict(r: dict) -> ExtractedRelation:
+    """从模型返回的单条关系建对象，容忍端点字段的别名写法。"""
+    s = _first_str(r, _REL_SRC_KEYS)
+    d = _first_str(r, _REL_DST_KEYS)
+    rel = r.get("relation")
+    if not isinstance(rel, str) or not rel.strip():
+        # 少数模型用 predicate / label 表示谓语
+        rel = _first_str(r, ("relation", "predicate", "label", "type"))
+    ev = r.get("evidence")
+    if not isinstance(ev, str):
+        ev = _first_str(r, ("evidence", "quote", "reason", "detail"))
+    conf = _norm_confidence(r)
+    return ExtractedRelation(s.strip(), (rel or "").strip(), d.strip(),
+                             ev or "", conf)
+
+
+# 模型未给出 confidence 时的默认值（2026-12-14）。
+#
+# **为什么不能直接给 0.0**：构图阶段按 ``edge_min_confidence``（默认 0.5）
+# 过滤，``0.0 < 0.5`` 会让**所有边被丢弃**——图建出来了、实体都在、
+# 但一条关系都没有。实测 glm-5.3-flash / minimax 的精简输出只给
+# subject/predicate/object，完全没有 confidence 字段，正好命中这个坑。
+#
+# 取 0.6 而不是 1.0：它高于默认门槛（边能保留），又不冒充"模型高度确信"；
+# 模型**显式给出**的分值永远优先于这个默认（见 ``_norm_confidence``）。
+DEFAULT_REL_CONFIDENCE = 0.6
+
+
+def _norm_confidence(r: dict) -> float:
+    """取关系置信度：模型显式给值则用它，缺失/非法才用默认值。
+
+    兼容 ``0.9`` / ``"0.9"`` / ``"90%"`` 三种写法，并夹到 [0, 1]。
+    """
+    raw = r.get("confidence")
+    if raw is None:
+        raw = r.get("score")
+    if raw is None:
+        return DEFAULT_REL_CONFIDENCE
+    if isinstance(raw, str):
+        t = raw.strip().rstrip("%")
+        try:
+            v = float(t)
+        except ValueError:
+            return DEFAULT_REL_CONFIDENCE
+        if raw.strip().endswith("%"):
+            v /= 100.0
+    else:
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_REL_CONFIDENCE
+    return min(1.0, max(0.0, v))
+
+
 @dataclass
 class Extraction:
     entities: list[ExtractedEntity] = field(default_factory=list)
@@ -114,10 +191,7 @@ class Extraction:
             entities=[ExtractedEntity(e.get("name", ""), e.get("type", ""),
                                       list(e.get("aliases") or []), e.get("desc", ""))
                       for e in (d.get("entities") or [])],
-            relations=[ExtractedRelation(r.get("src", ""), r.get("relation", ""),
-                                         r.get("dst", ""), r.get("evidence", ""),
-                                         float(r.get("confidence") or 0.0))
-                       for r in (d.get("relations") or [])],
+            relations=[_relation_from_dict(r) for r in (d.get("relations") or [])],
             ok=bool(d.get("ok", True)), error=d.get("error", ""),
             attempts=int(d.get("attempts", 1)),
         )
@@ -236,7 +310,7 @@ def _norm_type(t: str) -> str:
     for known in ENTITY_TYPES:
         if known in t:
             return known
-    # 常见同义映射
+    # 常见同义映射（中文）
     alias = {"人物": "角色", "人名": "角色", "角色名": "角色", "家族": "组织",
              "势力": "组织", "团体": "组织", "机构": "组织", "国家": "组织",
              "地名": "地点", "场所": "地点", "区域": "地点",
@@ -246,6 +320,24 @@ def _norm_type(t: str) -> str:
     for k, v in alias.items():
         if k in t:
             return v
+    # 英文类型兜底（2026-12-14 加）：实测 glm-5.3-flash / minimax 等模型
+    # 会用英文回写 type（character / location / item …）。原实现只认中文，
+    # 英文一律落到最后的 `return "概念"`，于是 **整张图的实体类型全部退化成
+    # 「概念」**——类型既是检索时的软过滤依据，也是抽取质量评估（类型准确率
+    # 曾作为 L1 gate）的读数来源，静默退化会让这些指标一起失真。
+    en = t.lower()
+    en_alias = (
+        (("character", "person", "people", "protagonist", "角色"), "角色"),
+        (("organi", "group", "faction", "team", "institution", "组织"), "组织"),
+        (("location", "place", "site", "region", "city", "地点"), "地点"),
+        (("item", "object", "artifact", "weapon", "prop", "物品"), "物品"),
+        (("event", "incident", "ceremony", "事件"), "事件"),
+        (("concept", "idea", "phenomenon", "term", "ability", "概念"), "概念"),
+    )
+    for keys, mapped in en_alias:
+        for k in keys:
+            if k in en:
+                return mapped
     return "概念"
 
 
@@ -308,9 +400,14 @@ def normalize(chunk: Chunk, raw: dict, *, map_relations: bool = True) -> Extract
     for r in (raw.get("relations") or []):
         if not isinstance(r, dict):
             continue
-        s = _norm_name(r.get("src", ""))
-        d = _norm_name(r.get("dst", ""))
-        rel = _norm_name(r.get("relation", ""))[:12]
+        # 端点字段容错：不同模型可能输出 source/target、from/to 等别名
+        # （见 _REL_SRC_KEYS 注释）。只认 src/dst 会让关系静默全空。
+        s = _norm_name(_first_str(r, _REL_SRC_KEYS))
+        d = _norm_name(_first_str(r, _REL_DST_KEYS))
+        rel_raw = r.get("relation")
+        if not isinstance(rel_raw, str) or not rel_raw.strip():
+            rel_raw = _first_str(r, ("relation", "predicate", "label"))
+        rel = _norm_name(rel_raw)[:12]
         if not s or not d or not rel or s == d:
             continue
         s = lookup.get(s, s)
@@ -346,13 +443,15 @@ def normalize(chunk: Chunk, raw: dict, *, map_relations: bool = True) -> Extract
         if key in seen_rel:
             continue
         seen_rel.add(key)
-        try:
-            conf = float(r.get("confidence") or 0.0)
-        except (TypeError, ValueError):
-            conf = 0.0
+        # 置信度：模型显式给值优先，缺失时用默认（否则 0.0 会被构图阶段
+        # 的 edge_min_confidence 全量过滤，导致"有实体无边"）。
+        conf = _norm_confidence(r)
+        ev_raw = r.get("evidence")
+        if not isinstance(ev_raw, str) or not ev_raw.strip():
+            ev_raw = _first_str(r, ("evidence", "quote", "reason", "detail"))
         rels.append(ExtractedRelation(s, rel, d,
-                                      str(r.get("evidence") or "").strip()[:80],
-                                      max(0.0, min(1.0, conf))))
+                                      str(ev_raw or "").strip()[:80],
+                                      conf))
     return Extraction(entities=entities, relations=rels)
 
 
@@ -452,7 +551,7 @@ async def extract_chunk_raw(llm: CloudLLM, chunk: Chunk) -> tuple[dict | None, s
     """单块抽取，返回 (模型原始输出, 错误)。"""
     user = build_user_prompt(chunk)
     try:
-        raw, meta = await llm.complete_json(SYSTEM_PROMPT, user)
+        raw, _meta = await llm.complete_json(SYSTEM_PROMPT, user)
     except Exception as exc:  # noqa: BLE001
         logger.warning("抽取失败 %s: %s", chunk.chunk_id, exc)
         return None, str(exc)[:200]

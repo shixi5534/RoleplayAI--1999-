@@ -21,7 +21,12 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 VENDOR = ROOT / "vendor" / "Reverse1999-Story-Compendium"
-READABLE = VENDOR / "readable" / "story_zh_CN_chapter_edition"
+# 2026-12-14：上游把语料重构成 `readable/story_reader_linked/zh-CN`
+# （国服 4.1 基线，147 篇）；旧目录 `story_zh_CN_chapter_edition` 已从上游删除。
+READABLE = VENDOR / "readable" / "story_reader_linked" / "zh-CN"
+
+# 当前语料的真实分类（`appendix_unbound` 已被上游并入 other/character）
+CATEGORIES = ("mainline", "activity", "character", "anecdote", "other", "trails")
 
 
 def pytest_configure(config):
@@ -53,17 +58,15 @@ def isolated_settings(tmp_path, readable_dir):
     return Settings(source_dir=readable_dir, data_dir=tmp_path / "kb",
                     llm_api_key="test-key", llm_model="test-model",
                     embed_base_url="http://127.0.0.1:1",
-                    categories=("mainline", "activity", "character",
-                                "anecdote", "appendix_unbound"))
+                    categories=CATEGORIES)
 
 
 @pytest.fixture(scope="session")
 def _chapters_cache(readable_dir):
-    """全量语料只解析一次（151 篇解析约 1.5s，逐个用例重解析会拖慢整套）。"""
+    """全量语料只解析一次（147 篇解析约 1.5s，逐个用例重解析会拖慢整套）。"""
     from compendium_rag.corpus import load_corpus
 
-    return load_corpus(readable_dir, ("mainline", "activity", "character",
-                                      "anecdote", "appendix_unbound"))
+    return load_corpus(readable_dir, CATEGORIES)
 
 
 @pytest.fixture()

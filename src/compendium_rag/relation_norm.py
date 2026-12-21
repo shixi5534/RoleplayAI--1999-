@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """关系谓语归一化策略（v9 优化 P1）。
 
 三层来源，从「确证」到「兜底」：
@@ -24,8 +23,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from .relation_vocab import (REASON_DROP_EMPTY, REASON_DROP_JUNK,
-                             REASON_DROP_NEGATION, classify_relation)
+from .relation_vocab import (
+    REASON_DROP_EMPTY,
+    REASON_DROP_JUNK,
+    REASON_DROP_NEGATION,
+    classify_relation,
+)
 
 DROP_REASONS = frozenset({REASON_DROP_NEGATION, REASON_DROP_JUNK, REASON_DROP_EMPTY})
 

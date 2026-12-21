@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """云端 LLM 客户端（OpenAI 兼容 chat/completions）。
 
 设计要点：
@@ -140,7 +139,9 @@ def _coerce_envelope(v: object) -> dict | None:
     - 标准信封 dict
     - 裸数组 `[{...},{...}]`（按元素字段自动分流到 entities / relations）
     - 单个实体 dict（`{"name":..., "type":...}`）→ 包成单元素 entities
+    - 单个关系 dict（`{"src":..., "dst":...}`）→ 包成单元素 relations
     - `{"data": {...}}` / `{"result": {...}}` 一类包壳
+    - **中文键 schema**（`{"人物": [...], "关系": [...]}`）→ 键名翻译后同上
     """
     if isinstance(v, list):
         ents, rels = [], []
@@ -169,6 +170,11 @@ def _coerce_envelope(v: object) -> dict | None:
             if got is not None:
                 return got
 
+    # 中文/别名键的等价 schema（须在单实体判定之前，否则会被误当成单实体）
+    got = _normalize_schema_keys(v)
+    if got is not None and (got["entities"] or got["relations"]):
+        return got
+
     # 单实体
     if _looks_like_entity(v):
         return {"entities": [v], "relations": []}
@@ -179,11 +185,111 @@ def _coerce_envelope(v: object) -> dict | None:
 
 
 def _looks_like_entity(d: dict) -> bool:
-    return "name" in d and ("type" in d or "aliases" in d or "desc" in d)
+    return (("name" in d) or ("名字" in d) or ("名称" in d)) and (
+        "type" in d or "类型" in d or "aliases" in d or "desc" in d
+        or "别名" in d or "描述" in d)
 
 
 def _looks_like_relation(d: dict) -> bool:
-    return ("src" in d or "subject" in d) and ("dst" in d or "object" in d)
+    has_src = any(k in d for k in ("src", "subject", "source", "from",
+                                   "主体", "头实体"))
+    has_dst = any(k in d for k in ("dst", "object", "target", "to",
+                                   "客体", "尾实体"))
+    return has_src and has_dst
+
+
+# ── 中文字段名 schema 归一（2026-12-14 加）──
+#
+# 实测 glm-5.3-flash 在**同一份英文键提示词**下会周期性地改用中文 schema：
+#
+#     {"作品": {...}, "人物": [{"name": "十四行诗", "类型": "角色"}], "关系": [...]}
+#
+# 这不是"格式错误"，是模型自造了一套等价结构。原实现只认 entities/relations，
+# 于是整块被判 "JSON 解析失败"（实测约 2% 的块，重试 3 次仍失败），
+# 直接丢数据。此处做**结构等价映射**，不猜测语义、不补造字段。
+_ENT_KEYS = ("entities", "entity", "人物", "实体", "角色", "对象列表")
+_REL_KEYS = ("relations", "relation", "关系", "关联", "边", "relationships")
+
+
+def _normalize_schema_keys(v: dict) -> dict | None:
+    """把中文/别名键的等价结构映射成 `{"entities": [...], "relations": [...]}`。
+
+    只做**键名翻译**与**逐条字段翻译**，不改变条目数量、不新增条目；
+    认不出返回 None（交给上层继续尝试其它收敛路径）。
+    """
+    ents = None
+    for k in _ENT_KEYS:
+        val = v.get(k)
+        if isinstance(val, list):
+            ents = val
+            break
+    rels = None
+    for k in _REL_KEYS:
+        val = v.get(k)
+        if isinstance(val, list):
+            rels = val
+            break
+    if ents is None and rels is None:
+        return None
+
+    def fix_entity(e: object) -> object:
+        if not isinstance(e, dict):
+            return e
+        out = dict(e)
+        if "name" not in out:
+            for k in ("名字", "名称", "实体名"):
+                if k in out:
+                    out["name"] = out[k]
+                    break
+        if "type" not in out:
+            for k in ("类型", "类别", "种类"):
+                if k in out:
+                    out["type"] = out[k]
+                    break
+        if "aliases" not in out:
+            for k in ("别名", "别称", "又名"):
+                if k in out:
+                    out["aliases"] = out[k]
+                    break
+        if "desc" not in out:
+            for k in ("描述", "说明", "简介", "身份提示"):
+                if k in out:
+                    out["desc"] = out[k]
+                    break
+        return out
+
+    def fix_relation(r: object) -> object:
+        if not isinstance(r, dict):
+            return r
+        out = dict(r)
+        if not any(k in out for k in ("src", "subject", "source", "from",
+                                      "主体", "头实体")):
+            for k in ("主体", "头实体", "起点"):
+                if k in out:
+                    out["src"] = out[k]
+                    break
+        if not any(k in out for k in ("dst", "object", "target", "to",
+                                      "客体", "尾实体")):
+            for k in ("客体", "尾实体", "终点"):
+                if k in out:
+                    out["dst"] = out[k]
+                    break
+        if "relation" not in out:
+            for k in ("关系", "谓语", "关系类型"):
+                if k in out:
+                    out["relation"] = out[k]
+                    break
+        if "evidence" not in out:
+            for k in ("证据", "依据", "原文"):
+                if k in out:
+                    out["evidence"] = out[k]
+                    break
+        return out
+
+    return {
+        "entities": [fix_entity(e) for e in (ents or [])],
+        "relations": [fix_relation(r) for r in (rels or [])],
+    }
 
 
 def _score(v: object) -> int:
@@ -394,7 +500,7 @@ class CloudLLM:
                     j = await self._post(messages, max_tokens=max_tokens)
                 except LLMQuotaExhausted:
                     raise
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     # 注意：httpx.ConnectError 的 **str() 是空串**，消息只在 repr() 里
                     # （实测 `str(ConnectError('All connection attempts failed')) == ''`），
                     # 因此必须同时看 str 与 repr，否则网关不可达检测永远不触发。
@@ -493,7 +599,7 @@ class CloudLLM:
                                          json_mode=False)
                 except LLMQuotaExhausted:
                     raise
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     # 与 complete_json 同因：httpx.ConnectError 的 str() 是空串，
                     # 不并看 repr() 则网关不可达检测永不触发。
                     blob = f"{exc!s} {exc!r}"

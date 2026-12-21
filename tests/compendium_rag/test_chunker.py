@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """分块测试：边界、重叠、确定性、碎块合并。"""
 from __future__ import annotations
 
-from compendium_rag.chunker import (Chunk, _content_key, chunk_chapter,
-                                    chunk_corpus, chunks_stats, render_turns)
+from compendium_rag.chunker import Chunk, _content_key, chunk_corpus, chunks_stats, render_turns
 from compendium_rag.corpus import Chapter, Part, Scene, Turn
 
 

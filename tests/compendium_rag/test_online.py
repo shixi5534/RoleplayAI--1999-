@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """需要**真实外部依赖**的集成测试（默认跳过）。
 
 运行方式：
@@ -15,15 +14,13 @@
 from __future__ import annotations
 
 import asyncio
-import os
 
 import pytest
 
-from compendium_rag.config import get_settings
-from compendium_rag.extract import (SYSTEM_PROMPT, build_user_prompt,  # noqa: F401
-                                    normalize)
-from compendium_rag.llm import CloudLLM
 from compendium_rag import pipeline as P
+from compendium_rag.config import get_settings
+from compendium_rag.extract import SYSTEM_PROMPT, build_user_prompt, normalize
+from compendium_rag.llm import CloudLLM
 
 pytestmark = pytest.mark.online
 

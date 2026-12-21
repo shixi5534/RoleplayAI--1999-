@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """抽取归一化测试：受控词表、噪声剔除、端点合法性、缓存幂等。
 
 全部离线——直接构造模型输出喂给 normalize()，不调用云端。
@@ -10,10 +9,17 @@ import json
 import pytest
 
 from compendium_rag.chunker import Chunk
-from compendium_rag.extract import (ENTITY_TYPES, PROMPT_VERSION, Extraction,
-                                    ExtractionCache, build_user_prompt,
-                                    cache_key, is_noise_name, normalize)
 from compendium_rag.corpus import Turn
+from compendium_rag.extract import (
+    ENTITY_TYPES,
+    PROMPT_VERSION,
+    Extraction,
+    ExtractionCache,
+    build_user_prompt,
+    cache_key,
+    is_noise_name,
+    normalize,
+)
 
 
 def _chunk(text="**维尔汀**：你好，十四行诗。", speakers=("维尔汀", "十四行诗")):
@@ -28,6 +34,60 @@ def _raw(ents=None, rels=None):
     return {"entities": ents or [], "relations": rels or []}
 
 
+# ── 关系端点字段别名容错（2026-12-14 加）──
+#
+# 故障背景：提示词要求 `src`/`dst`，但实测 glm-5.3-flash 会输出
+# `source`/`target`、部分模型输 `from`/`to`。原实现只读 `src`/`dst`，
+# 于是 **entities 正常、relations 全空**——图建出来了、检索不报错、
+# 只是关系全丢。这是最危险的一类静默退化，必须用测试锁住。
+
+_ENTS = [{"name": "维尔汀", "type": "角色", "aliases": [], "desc": ""},
+         {"name": "十四行诗", "type": "角色", "aliases": [], "desc": ""}]
+
+
+@pytest.mark.parametrize("key_src,key_dst", [
+    ("src", "dst"),           # 提示词要求的规范形态
+    ("source", "target"),     # glm-5.3-flash 实测输出
+    ("from", "to"),           # 部分模型的另一种变体
+    ("subject", "object"),
+])
+def test_relation_endpoint_field_aliases(key_src, key_dst):
+    """四种端点字段写法都必须被正确解析成一条边。"""
+    rel = {key_src: "维尔汀", "relation": "信任", key_dst: "十四行诗",
+           "evidence": "我信任你", "confidence": 0.9}
+    ex = normalize(_chunk(), _raw(_ENTS, [rel]))
+    assert len(ex.relations) == 1, f"端点字段 {key_src}/{key_dst} 未被识别"
+    r = ex.relations[0]
+    assert (r.src, r.relation, r.dst) == ("维尔汀", "信任", "十四行诗")
+
+
+def test_relation_predicate_alias():
+    """`relation` 缺失时退到 predicate / label，避免整条边被丢弃。"""
+    rel = {"src": "维尔汀", "predicate": "信任", "dst": "十四行诗",
+           "evidence": "我信任你", "confidence": 0.8}
+    ex = normalize(_chunk(), _raw(_ENTS, [rel]))
+    assert len(ex.relations) == 1
+    assert ex.relations[0].relation == "信任"
+
+
+def test_relation_without_endpoints_still_dropped():
+    """别名容错不能变成"什么垃圾都收"：端点缺失仍必须丢弃。"""
+    rel = {"relation": "信任", "evidence": "x", "confidence": 0.9}
+    ex = normalize(_chunk(), _raw(_ENTS, [rel]))
+    assert ex.relations == []
+
+
+def test_extraction_from_dict_tolerates_aliases():
+    """`Extraction.from_dict` 同样要容忍别名（缓存回放路径）。"""
+    d = {"entities": _ENTS,
+         "relations": [{"source": "维尔汀", "relation": "信任",
+                        "target": "十四行诗", "evidence": "e", "confidence": 0.7}]}
+    ex = Extraction.from_dict(d)
+    assert len(ex.relations) == 1
+    assert ex.relations[0].src == "维尔汀"
+    assert ex.relations[0].dst == "十四行诗"
+
+
 # ── 类型受控 ──
 
 @pytest.mark.parametrize("raw_type,expected", [
@@ -38,6 +98,14 @@ def _raw(ents=None, rels=None):
     ("概念", "概念"), ("术语", "概念"),
     ("事件", "事件"),
     ("乱七八糟", "概念"),
+    # 英文类型（2026-12-14 加）：glm-5.3-flash / minimax 会回写英文 type。
+    # 原实现把它们全兜底成「概念」，导致整张图的类型信息失真。
+    ("character", "角色"), ("person", "角色"),
+    ("organization", "组织"), ("faction", "组织"),
+    ("location", "地点"), ("place", "地点"),
+    ("item", "物品"), ("object", "物品"),
+    ("event", "事件"),
+    ("concept", "概念"),
 ])
 def test_type_mapping(raw_type, expected):
     ex = normalize(_chunk(), _raw([{"name": "A", "type": raw_type}]))
@@ -218,11 +286,42 @@ def test_confidence_clamped():
     assert ex.relations[0].confidence == 1.0
 
 
-def test_bad_confidence_defaults_zero():
+def test_bad_confidence_falls_back_to_default():
+    """非法置信度回落到默认值，**不是 0.0**（2026-12-14 语义变更）。
+
+    旧语义是 0.0，但构图阶段按 edge_min_confidence（默认 0.5）过滤，
+    0.0 会让这条边**被整条丢弃**——模型只是把 confidence 写成 "??"，
+    边却凭空消失，属于静默数据丢失。改为回落到 DEFAULT_REL_CONFIDENCE。
+    """
+    from compendium_rag.extract import DEFAULT_REL_CONFIDENCE
+
     ex = normalize(_chunk(), _raw(
         [{"name": "A", "type": "角色"}, {"name": "B", "type": "角色"}],
         [{"src": "A", "relation": "认识", "dst": "B", "confidence": "??"}]))
-    assert ex.relations[0].confidence == 0.0
+    assert ex.relations[0].confidence == DEFAULT_REL_CONFIDENCE
+    # 关键性质：必须能过默认构图门槛，否则边等于被丢掉
+    assert ex.relations[0].confidence >= 0.5
+
+
+def test_missing_confidence_survives_edge_floor():
+    """模型完全不返回 confidence 时，边仍须留在图里。
+
+    实测 glm-5.3-flash / minimax 的精简输出只有 subject/predicate/object；
+    若默认 0.0，``edge_min_confidence=0.5`` 会把该模型的**所有边**过滤掉。
+    """
+    ex = normalize(_chunk(), _raw(
+        [{"name": "A", "type": "角色"}, {"name": "B", "type": "角色"}],
+        [{"subject": "A", "predicate": "认识", "object": "B"}]))
+    assert len(ex.relations) == 1
+    assert ex.relations[0].confidence >= 0.5
+
+
+def test_confidence_percent_string():
+    """`"90%"` 这类百分比写法要能正确折算。"""
+    ex = normalize(_chunk(), _raw(
+        [{"name": "A", "type": "角色"}, {"name": "B", "type": "角色"}],
+        [{"src": "A", "relation": "认识", "dst": "B", "confidence": "90%"}]))
+    assert abs(ex.relations[0].confidence - 0.9) < 1e-9
 
 
 def test_evidence_truncated():

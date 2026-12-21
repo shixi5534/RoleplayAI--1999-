@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """独立性契约测试 —— 本文件守护用户的核心要求：「与之前的独立」。
 
 用户原话：「用这里面的数据独立的新建一个数据图谱 rag，与之前的独立，
@@ -13,8 +12,6 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / "src" / "compendium_rag"
@@ -178,12 +175,19 @@ def test_data_dir_is_not_legacy_dir():
 
 
 def test_source_dir_points_at_vendor_compendium():
-    """数据源必须是 Compendium 本地副本，而不是既有语料。"""
+    """数据源必须是 Compendium 本地副本，而不是既有语料。
+
+    2026-12-14：上游把语料重构成 ``readable/story_reader_linked/zh-CN``
+    （国服 4.1 基线），旧的 ``story_zh_CN_chapter_edition`` 已被上游删除。
+    本测试锁的是**语义**（必须是那份 vendor 副本里的简体中文语料），
+    因此接受两代目录名之一，但**必须**落在 vendor 副本内。
+    """
     from compendium_rag.config import get_settings
 
     s = get_settings()
-    assert "Reverse1999-Story-Compendium" in str(s.source_dir)
-    assert "story_zh_CN_chapter_edition" in str(s.source_dir)
+    p = str(s.source_dir)
+    assert "Reverse1999-Story-Compendium" in p
+    assert ("story_reader_linked" in p) or ("story_zh_CN_chapter_edition" in p)
 
 
 def test_all_writes_go_to_data_dir():

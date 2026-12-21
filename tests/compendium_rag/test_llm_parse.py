@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """云端 LLM 客户端的**离线**测试：JSON 容错解析与畸形输出收敛。
 
 这里锁定的都是真实踩过的坑（见各用例 docstring），全部不需要网络。
@@ -9,12 +8,48 @@ import json
 
 import pytest
 
-from compendium_rag.llm import (_coerce_envelope, _looks_like_entity,
-                                _looks_like_relation, _repair, _scan_json_values,
-                                parse_json_loose)
-
+from compendium_rag.llm import (
+    _coerce_envelope,
+    _looks_like_entity,
+    _looks_like_relation,
+    _repair,
+    _scan_json_values,
+    parse_json_loose,
+)
 
 # ── 信封收敛（核心正确性）──
+
+def test_chinese_schema_envelope():
+    """中文键 schema 必须被收敛，不能判成"JSON 解析失败"。
+
+    故障背景（2026-12-14 实测）：glm-5.3-flash 在英文键提示词下会周期性
+    改用中文 schema——`{"作品":…, "人物":[{…,"类型":"角色"}], "关系":[…]}`。
+    结构等价、只是键名不同，但原实现只认 entities/relations，
+    整块被判失败（约 2% 的块，重试 3 次仍失败，数据直接丢失）。
+    """
+    raw = json.dumps({
+        "作品": {"篇目": "x"},
+        "人物": [{"name": "十四行诗", "类型": "角色", "身份提示": "司辰"},
+                 {"名字": "苏芙比", "类别": "角色"}],
+        "关系": [{"source": "十四行诗", "relation": "同僚", "target": "苏芙比"},
+                 {"主体": "苏芙比", "谓语": "信任", "客体": "十四行诗"}],
+    }, ensure_ascii=False)
+    d = parse_json_loose(raw)
+    assert d is not None
+    assert len(d["entities"]) == 2
+    assert len(d["relations"]) == 2
+    # 字段名被翻译成规范键
+    assert d["entities"][0]["type"] == "角色"
+    assert d["entities"][0]["desc"] == "司辰"
+    assert d["entities"][1]["name"] == "苏芙比"
+    assert d["relations"][1]["relation"] == "信任"
+
+
+def test_chinese_entity_alone():
+    """只有 `人物` 没有 `关系` 时也要能收敛（relations 补空表）。"""
+    raw = json.dumps({"人物": [{"name": "星锑", "类型": "角色"}]}, ensure_ascii=False)
+    d = parse_json_loose(raw)
+    assert d is not None and len(d["entities"]) == 1 and d["relations"] == []
 
 def test_bare_array_not_collapsed_to_first_element():
     """回归：裸数组曾被"第一个配平块"陷阱塌缩成单个实体。
@@ -215,7 +250,7 @@ def test_quota_exhausted_detected():
     回归：早期实现把它当普通限流，为 2997 个块各重试 3 次，
     实测浪费 6038 次重试且拖长构建时间。
     """
-    from compendium_rag.llm import LLMQuotaExhausted, QUOTA_MARKERS
+    from compendium_rag.llm import QUOTA_MARKERS, LLMQuotaExhausted
     assert "14018" in QUOTA_MARKERS
     assert "额度已用尽" in QUOTA_MARKERS
     assert issubclass(LLMQuotaExhausted, Exception)
@@ -223,7 +258,7 @@ def test_quota_exhausted_detected():
 
 def test_quota_exhausted_is_distinct_from_rate_limit():
     """额度耗尽 ≠ 普通限流：前者重试无意义，必须区分。"""
-    from compendium_rag.llm import (LLMError, LLMQuotaExhausted, _repair)  # noqa: F401
+    from compendium_rag.llm import LLMError, LLMQuotaExhausted, _repair  # noqa: F401
     assert issubclass(LLMQuotaExhausted, LLMError)
 
     real_body = ('{"error":{"code":"rate_limit_exceeded","message":'
@@ -237,6 +272,7 @@ def test_quota_exhausted_is_distinct_from_rate_limit():
 def test_quota_dead_flag_short_circuits():
     """一旦确认额度耗尽，同一进程内后续调用应立刻失败，不再打网关。"""
     import asyncio
+
     from compendium_rag.llm import CloudLLM, LLMQuotaExhausted
 
     async def run():

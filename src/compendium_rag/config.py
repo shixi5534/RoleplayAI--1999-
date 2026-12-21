@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Compendium GraphRAG —— 配置。
 
 **独立性契约**：本包不 import 任何 ``roleplay.*`` 模块，不读写
@@ -17,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Compendium 本地副本（vendor 下的只读数据源）
 DEFAULT_SOURCE = ROOT / "vendor" / "Reverse1999-Story-Compendium"
-DEFAULT_READABLE = DEFAULT_SOURCE / "readable" / "story_zh_CN_chapter_edition"
+# 2026-12-14：上游把语料重构成 `readable/story_reader_linked/zh-CN`（国服 4.1 基线，
+# 148 篇 / 1636 单元 / 671 小径），旧的 `story_zh_CN_chapter_edition`（151 篇）
+# **已被上游删除**。解析器仍兼容旧格式，但默认指向新目录。
+DEFAULT_READABLE = DEFAULT_SOURCE / "readable" / "story_reader_linked" / "zh-CN"
 
 # 本库独占的数据目录，与既有系统的知识库目录完全分离（互不读写）
 DEFAULT_DATA_DIR = ROOT / "data" / "compendium_rag"
@@ -98,8 +100,13 @@ class Settings:
     # ── 数据源 ──
     source_dir: Path = DEFAULT_READABLE
     data_dir: Path = DEFAULT_DATA_DIR
+    # 2026-12-14 上游重构后的分类：新增 `other`（玩法/杂项剧情）与 `trails`
+    # （独立小径）；旧版 `appendix_unbound` 已被上游删除（其内容并入
+    # `other`/`character`）。两个目录都不存在时 load_corpus 会静默跳过，
+    # 因此同时保留旧名不会引入空分类。
     categories: tuple[str, ...] = (
-        "mainline", "activity", "character", "anecdote", "appendix_unbound",
+        "mainline", "activity", "character", "anecdote", "other", "trails",
+        "appendix_unbound",
     )
 
     # ── 分块 ──

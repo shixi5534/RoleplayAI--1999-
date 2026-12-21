@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Compendium GraphRAG 命令行入口。
 
 用法：
@@ -18,14 +17,11 @@ import asyncio
 import json
 import logging
 import sys
-from pathlib import Path
 
+from . import pipeline as P
 from .chunker import chunk_corpus, chunks_stats
 from .config import get_settings
-from .corpus import corpus_fingerprint, corpus_stats
-from .extract import PROMPT_VERSION, build_user_prompt, SYSTEM_PROMPT
-from .graph_store import fingerprint_of
-from . import pipeline as P
+from .extract import PROMPT_VERSION, SYSTEM_PROMPT
 
 
 def _setup_log(verbose: bool) -> None:
@@ -37,7 +33,7 @@ def _setup_log(verbose: bool) -> None:
 
 def cmd_corpus(args) -> int:
     s = get_settings()
-    chapters, st = P.build_corpus(s, write=True)
+    chapters, st = P.build_corpus(s, write=True)  # noqa: F841  (chapters 仅作构建结果，未在此打印)
     print(f"语料落盘 → {s.corpus_path}")
     print(json.dumps(st, ensure_ascii=False, indent=2)[:2500])
     return 0
@@ -269,7 +265,6 @@ def cmd_entity(args) -> int:
     edges = g.neighbors(eid)
     print(f"\n邻居（{len(edges)} 条边）：")
     for e in sorted(edges, key=lambda x: -x.confidence)[:args.limit]:
-        other = e.dst if e.src == eid else e.src
         arrow = f"{e.src} —{e.relation}→ {e.dst}"
         print(f"  {arrow}   conf={e.confidence:.2f} count={e.count}")
         if e.evidence:

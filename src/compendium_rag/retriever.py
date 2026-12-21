@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """图谱检索：实体链接 → PPR 展开激活 → 证据收集 → 三通道融合。
 
 算法来源与取舍：
@@ -12,16 +11,17 @@
 """
 from __future__ import annotations
 
-import json
 import math
 import re
+import threading
+from collections import Counter
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 
 from .chunker import Chunk
-from .embedder import cosine
 from .graph_store import Edge, GraphStore
 
 
@@ -280,11 +280,20 @@ def _lex_tokens(s: str) -> list[str]:
 
     中文无空格，用字符 bigram 是最省事且对专名/术语召回稳健的近似
     （实测在盲测集上 graph_only 口径 0.50 -> 0.84）。
+
+    **性能（2026-12-08）**：这条路在 3695 块建索引时被调 3695 次，原实现用
+    ``"".join(zh[i:i+2]) for i in range(len(zh)-1)`` 逐 bigram 拼接字符串——
+    实测全量建索引期间产生 **248 万次 ``str.join``**（1.43 s，占冷启动 38%）。
+    改成 ``list(zip(zh, zh[1:]))``（C 层 pair 生成）+ 一次 ``map`` 拼接，语义
+    完全等价（都是「相邻两个字组成一个 token，按出现顺序」），但避免了
+    Python 层逐次索引切片。输出逐位不变，由 ``test_lexical_index_equivalence`` 锁定。
     """
     s = (s or "").lower()
     toks = re.findall(r"[a-z0-9]+", s)
     zh = re.findall(r"[\u4e00-\u9fff]", s)
-    toks += ["".join(zh[i:i + 2]) for i in range(len(zh) - 1)]
+    if len(zh) > 1:
+        # 相邻二字组；`pairwise` 的迭代序 = 原 `range(len(zh)-1)` 的下标序
+        toks += list(map("".join, pairwise(zh)))
     return toks
 
 
@@ -308,6 +317,265 @@ def build_adjacency(graph: GraphStore) -> tuple[
         weight_sum[e.dst] = weight_sum.get(e.dst, 0.0) + w
         usable.append(e)
     return adj, weight_sum, usable
+
+
+class _PPRAdjacencyCSR:
+    """无向加权邻接表的 CSR 数组形态（PPR 的 numpy 内核输入）。
+
+    **为什么存在**（2026-12-08 实测）：``personalized_pagerank`` 在本仓库真实
+    图上（5900 节点 / 54 220 条有向邻接）单次查询 **930–1050 ms**，占 compendium
+    通道整轮耗时的 95% 以上。cProfile 显示钱全花在两件事上：
+
+    1. 每轮对**每个节点**重算 ``sum(w for _, w in nbrs)``——这个行权重和在整条
+       查询里是常量，却被重算了 47–50 遍（实测 350k 次 ``sum`` / 5 次查询）；
+    2. 每轮 5.3 万次 dict 读写（``nxt[m] = nxt.get(m, 0.0) + ...``），
+       单次查询约 455 万次 ``dict.get``。
+
+    本类把这两件事都消掉：行权重和预编译成 ``inv_wsum``（含 ``wsum or 1.0``
+    的原始语义），邻居归约改用 ``np.bincount``，于是 5.3 万次 dict 读写变成
+    一次 O(nnz) 的数组散射。
+
+    **字段语义必须与 dict 版逐项对应**（任何一项错了都会静默改变排序）：
+    - ``nodes``：节点名，``sorted`` 顺序。刻意用 sorted 而非 dict 插入序——
+      dict 序依赖 JSON 解析顺序，跨 Python 版本/平台不保证；sorted 让
+      「同一份图 → 同一套数组」成为可断言的性质（见测试）。
+    - ``ptr`` / ``col`` / ``wnorm``：标准 CSR 三段，但第三段存的是**已归一化的
+      边权** ``w / wsum(src)`` 而不是原始权重。这一步是刻意提前的：dict 版每轮
+      都要算一次 ``w / wsum``，而它在整条查询里是常量。提前归一化还有一个
+      **正确性**收益——见下条。
+    - ``edge_src``：每条边所属行号，预展开一次（``np.repeat``），供散射用。
+    - ``is_dangling``：空行掩码，用于一次算出的悬挂质量。
+
+    ⚠️ **为什么存归一化权重而不是存 ``1/wsum``**（性质测试抓到的真 bug）：
+    最初版本存 ``inv_wsum = 1/wsum``，每轮算 ``r * inv_wsum * w``。当某行的边权
+    小到次正规数（实测 hypothesis 生成出 ``w = 2.2e-311``）时，``1/2.2e-311``
+    溢出成 ``inf``，``inf * 0`` → ``nan``，整条查询的分数全变 NaN。
+    而 dict 版算的是 ``w/wsum``，单边行恒等于 ``1.0``，永远不会溢出。
+    改成预归一化后逐项等价，且把除法从「每轮每节点」降到「编译期每边」。
+
+    ⚠️ **非对称邻接表**（性质测试抓到的第二个真 bug）：若 ``adj`` 里有指向
+    「不是键」的节点的边（``build_adjacency`` 不会产出这种表，但本类可被单独
+    调用），dict 版的行为是：该目标每轮收到质量、但不参与下一轮传播、不计入
+    dangling 累加、却**计入末尾的 max 归一化与返回值**。这里必须照做（把它们
+    作为「哑汇点」追加在节点表尾部、``is_dangling=False``），否则会抛
+    ``KeyError``——而不是像 dict 版那样静默给出一个（虽然可疑但确定的）结果。
+    """
+
+    __slots__ = ("col", "edge_src", "index", "is_dangling", "nodes", "ptr", "wnorm")
+
+    def __init__(self, adj: dict[str, list[tuple[str, float]]]) -> None:
+        nodes = sorted(adj)
+        self.nodes = nodes
+        index = {n: i for i, n in enumerate(nodes)}
+        # 非对称邻接表：指向非键节点的边 → 追加为哑汇点（见类文档最后一段）
+        sinks: list[str] = []
+        for u in nodes:
+            for v, _w in adj[u]:
+                if v not in index:
+                    index[v] = len(nodes) + len(sinks)
+                    sinks.append(v)
+        all_nodes = nodes + sinks
+        n = len(all_nodes)
+        ptr = np.zeros(n + 1, dtype=np.int64)
+        cols: list[int] = []
+        ws: list[float] = []
+        for i, u in enumerate(nodes):
+            for v, weight in adj[u]:
+                cols.append(index[v])
+                ws.append(float(weight))
+            ptr[i + 1] = len(cols)
+        # 哑汇点没有出边（ptr 尾部全部相等）
+        for k in range(1, len(sinks) + 1):
+            ptr[len(nodes) + k] = len(cols)
+        self.nodes = all_nodes
+        self.index = index
+        self.ptr = ptr
+        self.col = np.asarray(cols, dtype=np.int64)
+        raw_w = np.asarray(ws, dtype=np.float64)
+
+        edge_src = np.repeat(np.arange(n, dtype=np.int64), np.diff(ptr))
+        self.edge_src = edge_src
+        # 空行掩码 = 悬挂节点（质量按 teleport 回流）。
+        # ⚠️ 哑汇点**不算**悬挂：dict 版的 `nodes` 只来自 `set(adj.keys())`，
+        # 哑汇点不在其中，因此既不累加进 dangling、也不参与下一轮传播——
+        # 每轮被重新加上一份贡献后就地定住，并参与末尾 max 归一化。
+        # 这个不对称是 dict 版的既有行为，必须逐项保住（见测试 test_p4c）。
+        self.is_dangling = np.zeros(n, dtype=bool)
+        self.is_dangling[: len(nodes)] = np.diff(ptr[: len(nodes) + 1]) == 0
+
+        # 行权重和（一次 bincount 取代「每轮每节点 sum(...)」）
+        wsum = np.bincount(edge_src, weights=raw_w, minlength=n)
+        # 语义对齐 dict 版 `sum(w for _, w in nbrs) or 1.0`：空行用 1.0 兜底
+        # （它们走 dangling 分支，本来就不产生流出，除以 1 无害且避免 0/0）。
+        wsum = np.where(wsum > 0.0, wsum, 1.0)
+        self.wnorm = raw_w / wsum[edge_src]
+
+    def __len__(self) -> int:
+        return len(self.nodes)
+
+
+def _ppr_on_csr(
+    csr: _PPRAdjacencyCSR,
+    seeds: dict[str, float],
+    *,
+    damping: float = 0.85,
+    max_iter: int = 50,
+    tol: float = 1e-6,
+) -> dict[str, float]:
+    """在 CSR 上做 PPR 幂迭代——与 :func:`personalized_pagerank` 数值等价。
+
+    单轮形态（与 dict 版逐项对应）::
+
+        contrib    = damping * r / wsum(r 的行)      # r<=0 或空行 → 0
+        out        = bincount(col, contrib[edge_src] * w)
+        dangling   = sum(r[空行])                    # dict 版的 dangling 累加
+        r_new      = (1-damping)*teleport + out + damping*dangling*teleport
+        stop       = sum(|r_new - r|) < tol          # 与 dict 版同一定义（L1）
+
+    **等价性边界（重要，别把它当逐位相等）**：``np.bincount`` 的累加顺序与
+    dict 的逐次 ``+=`` 不同，结果差在 1 ulp 量级（实测 max|Δ| ≈ 1e-14，见
+    ``tests/compendium_rag/test_ppr_csr_equivalence.py``）。排序契约因此锁定
+    「top-N 完全同序 + 数值差 < 1e-9」，而不是逐位相等。这与项目既有的
+    ``roleplay/core/knowledge/graph_ppr.py``（P1 向量化）口径一致。
+
+    **图外种子**：dict 版把"种子里有、图里没有"的实体也放进 ``score``，而它们在
+    ``adj`` 里没有邻居 → 每轮走 dangling 分支，质量按 teleport 回流，最终收敛到
+    一个**大于** ``(1-d)*t`` 的不动点（``t/(1-d*T)`` 量级），并参与末尾的 ``max``
+    归一化。这里**照原样追加为孤立节点**再迭代，而不是把它们的值写成常量——
+    写成常量会让归一化基数偏小，使其余所有分数整体放大，表现为「按名字搜到了实体
+    却什么都没召回」。追加只在确有图外种子时发生（``link()`` 的种子来自图内，
+    生产路径几乎不会触发），成本是几个节点的数组加长。
+    """
+    if not seeds:
+        return {}
+    n_base = len(csr.nodes)
+    total = sum(seeds.values()) or 1.0
+
+    tp_base = np.zeros(n_base, dtype=np.float64)
+    outside: list[tuple[str, float]] = []
+    for name, weight in seeds.items():
+        i = csr.index.get(name)
+        if i is None:
+            outside.append((name, float(weight) / total))
+        else:
+            tp_base[i] = float(weight) / total
+
+    if outside:
+        m = len(outside)
+        n = n_base + m
+        tp = np.zeros(n, dtype=np.float64)
+        tp[:n_base] = tp_base
+        for k, (_name, val) in enumerate(outside):
+            tp[n_base + k] = val
+        # 图外种子是孤立节点：没有任何出边，故不会产生流出。
+        col, wnorm, edge_src = csr.col, csr.wnorm, csr.edge_src
+        is_dangling = np.ones(n, dtype=bool)
+        is_dangling[:n_base] = csr.is_dangling
+        names = list(csr.nodes) + [name for name, _ in outside]
+    else:
+        n = n_base
+        tp = tp_base
+        col, wnorm, edge_src = csr.col, csr.wnorm, csr.edge_src
+        is_dangling = csr.is_dangling
+        names = csr.nodes
+
+    r = tp.copy()
+    teleport = (1.0 - damping) * tp
+    any_dangling = bool(is_dangling.any())
+
+    for _ in range(max(1, max_iter)):
+        # contrib[edge_src] * wnorm == damping * r[src] * (w / wsum(src))
+        # —— 与 dict 版的 `damping * s * (w / wsum)` 逐项对应，无除法在循环内。
+        contrib = np.where(r > 0.0, damping * r, 0.0)
+        out = np.bincount(col, weights=contrib[edge_src] * wnorm, minlength=n)
+        new_r = teleport + out
+        if any_dangling:
+            dangling = float(r[is_dangling].sum())
+            if dangling > 0.0:
+                new_r = new_r + (damping * dangling) * tp
+        delta = float(np.abs(new_r - r).sum())
+        r = new_r
+        if delta < tol:
+            break
+
+    mx = (float(r.max()) if n else 0.0) or 1.0
+    return dict(zip(names, (r / mx).tolist()))
+
+
+def _ppr_on_csr_array(
+    csr: _PPRAdjacencyCSR,
+    seeds: dict[str, float],
+    *,
+    damping: float = 0.85,
+    max_iter: int = 50,
+    tol: float = 1e-6,
+) -> tuple[np.ndarray, list[str]]:
+    """:func:`_ppr_on_csr` 的数组版：返回 ``(已归一化分数数组, 节点名列表)``。
+
+    存在的唯一理由是**消掉每次查询的 dict 构造与回填**。``graph_channel``
+    紧接着要做「27,110 条边逐条 ``ppr.get(src) + ppr.get(dst)``」，而
+    ``_ppr_on_csr`` 把它返回成一个 5900+ 键的 dict，下游又立刻把它散射回数组——
+    实测这一步 ``dict(zip(...))`` 约 1.3 ms + 散射约 3 ms，白付两次。
+
+    返回数组后，下游直接用 ``idx[edge_src_array]`` 做整数寻址，零 dict 查找。
+
+    **数值契约与 :func:`_ppr_on_csr` 完全一致**：同一迭代核、同一归一化，
+    只是最后不装箱成 dict。两者对同一输入给出**逐位相同**的数组
+    （``dict(zip(names, (r/mx).tolist()))`` 与返回值是同一份浮点数）。
+    """
+    if not seeds:
+        return np.zeros(0, dtype=np.float64), []
+    n_base = len(csr.nodes)
+    total = sum(seeds.values()) or 1.0
+
+    tp_base = np.zeros(n_base, dtype=np.float64)
+    outside: list[tuple[str, float]] = []
+    for name, weight in seeds.items():
+        i = csr.index.get(name)
+        if i is None:
+            outside.append((name, float(weight) / total))
+        else:
+            tp_base[i] = float(weight) / total
+
+    if outside:
+        m = len(outside)
+        n = n_base + m
+        tp = np.zeros(n, dtype=np.float64)
+        tp[:n_base] = tp_base
+        for k, (_name, val) in enumerate(outside):
+            tp[n_base + k] = val
+        col, wnorm, edge_src = csr.col, csr.wnorm, csr.edge_src
+        # 图外种子**算悬挂**（与 _ppr_on_csr 逐项一致）：它们没有出边，质量按
+        # teleport 回流，最终收敛到 t/(1-d*T) 量级并参与末尾 max 归一化。
+        is_dangling = np.ones(n, dtype=bool)
+        is_dangling[:n_base] = csr.is_dangling
+        names = list(csr.nodes) + [name for name, _ in outside]
+    else:
+        n = n_base
+        tp = tp_base
+        col, wnorm, edge_src = csr.col, csr.wnorm, csr.edge_src
+        is_dangling = csr.is_dangling
+        names = csr.nodes
+
+    r = tp.copy()
+    teleport = (1.0 - damping) * tp
+    any_dangling = bool(is_dangling.any())
+
+    for _ in range(max(1, max_iter)):
+        contrib = np.where(r > 0.0, damping * r, 0.0)
+        out = np.bincount(col, weights=contrib[edge_src] * wnorm, minlength=n)
+        new_r = teleport + out
+        if any_dangling:
+            dangling = float(r[is_dangling].sum())
+            if dangling > 0.0:
+                new_r = new_r + (damping * dangling) * tp
+        delta = float(np.abs(new_r - r).sum())
+        r = new_r
+        if delta < tol:
+            break
+
+    mx = (float(r.max()) if n else 0.0) or 1.0
+    return r / mx, names
 
 
 def personalized_pagerank(
@@ -396,20 +664,43 @@ class LexicalIndex:
 
     def __init__(self, chunks: list[Chunk]) -> None:
         self.N = len(chunks)
-        self.df: dict[str, int] = {}
         self.tf: dict[str, dict[str, int]] = {}
         self.L: dict[str, int] = {}
+        # 性能（2026-12-08 实测）：建索引占 compendium 冷启动的主要部分。
+        # 原实现对每块先 f-string 拼 4 个字段再分词、再逐 token `d[g]=d.get(g,0)+1`
+        # 两次 dict 操作、再逐 token `df[g]=df.get(g,0)+1` 又一次。全量 3695 块
+        # 实测产生 **262 万次 dict.get**（0.92 s）。
+        #
+        # 改为两阶段：
+        #   1. 逐块分词 → `Counter` 一次 C 层归约得到块内 tf；
+        #   2. **所有块的 token 合并后**用一次 `Counter` 归约出 df
+        #      （df 的定义就是「含该 token 的块数」，故每个块的 token **集合**参与计数，
+        #       与 `for g in t: df[g]+=1` 逐块遍历去重后的键完全等价）。
+        #
+        # 输出逐位不变，由 `tests/compendium_rag/test_lexical_index_equivalence.py`
+        # 与旧实现做差分断言。
+        per_chunk_tokens: list[tuple[str, list[str]]] = []
+        df_counter: Counter[str] = Counter()
         for c in chunks:
             toks = _lex_tokens(
-                f"{c.text}\n{c.chapter_title}\n{c.scene_title}\n{c.part_title}")
-            t: dict[str, int] = {}
-            for g in toks:
-                t[g] = t.get(g, 0) + 1
+                "\n".join((c.text, c.chapter_title, c.scene_title, c.part_title)))
+            t = dict(Counter(toks))
             self.tf[c.chunk_id] = t
-            self.L[c.chunk_id] = sum(t.values()) or 1
-            for g in t:
-                self.df[g] = self.df.get(g, 0) + 1
+            # `len(toks) or 1`：空 token 列表时记 1（原 `sum(t.values()) or 1` 同义，
+            # 因为 sum(t.values()) == len(toks)）
+            self.L[c.chunk_id] = len(toks) or 1
+            df_counter.update(t.keys())
+            per_chunk_tokens.append((c.chunk_id, toks))
+        self.df: dict[str, int] = dict(df_counter)
         self.avg = (sum(self.L.values()) / self.N) if self.N else 1.0
+        # 查询期常量预计算：idf 只依赖 df 与 N，与查询无关。
+        # 原 `search()` 在**每个 (块, token) 命中对**上重算一次 `math.log(...)`——
+        # 实测一次 top-30 检索里重复计算数千次。预计算成 dict 后按 token 查表。
+        # 语义等价：idf 公式一字未改，只是把「每次重算」换成「每 token 算一次」。
+        self.idf: dict[str, float] = {
+            g: math.log(1 + (self.N - df + 0.5) / (df + 0.5))
+            for g, df in self.df.items()
+        }
 
     def search(self, query: str, top_k: int = 30,
                k1: float = 1.2, b: float = 0.6) -> list[tuple[str, float]]:
@@ -417,15 +708,19 @@ class LexicalIndex:
         if not qt or not self.tf:
             return []
         out: list[tuple[str, float]] = []
-        for cid, d in self.tf.items():
+        idf_map = self.idf
+        avg = self.avg
+        tf_map = self.tf
+        L_map = self.L
+        for cid, d in tf_map.items():
             sc = 0.0
-            L = self.L[cid]
+            L = L_map[cid]
+            norm = k1 * (1 - b + b * L / avg)  # 与 token 无关，提到内层循环外
             for g in qt:
                 f = d.get(g, 0)
                 if not f:
                     continue
-                idf = math.log(1 + (self.N - self.df[g] + 0.5) / (self.df[g] + 0.5))
-                sc += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * L / self.avg))
+                sc += idf_map[g] * (f * (k1 + 1)) / (f + norm)
             if sc > 0:
                 out.append((cid, sc))
         out.sort(key=lambda kv: (-kv[1], kv[0]))
@@ -494,6 +789,11 @@ class GraphRetriever:
         self.chunk_index = chunk_index
         self.entity_index = entity_index
         self._adj, self._wsum, self._edges = build_adjacency(graph)
+        # PPR 的 numpy 内核输入（CSR）。**构造期编译一次**：5900 节点 / 54k 邻接
+        # 条目编译实测 22.6 ms，而它代替的是**每次查询 ~1 秒**的 dict 迭代。
+        # 放在 __init__ 而不是首次检索：图在 GraphRetriever 生命周期内不变
+        # （数据重建会换新 retriever 实例），所以这是一次性成本。
+        self._ppr_csr = _PPRAdjacencyCSR(self._adj)
         self._edge_chunks: dict[str, list[int]] = {}
         for i, e in enumerate(self._edges):
             for cid in e.chunk_ids:
@@ -501,10 +801,229 @@ class GraphRetriever:
         # 实体 -> 直接提及块
         self._ent_chunks: dict[str, list[str]] = {
             eid: list(ent.chunk_ids) for eid, ent in graph.entities.items()}
-        # 词面通道索引（不依赖实体链接；见 LexicalIndex 文档）
-        self.lex_index = LexicalIndex(chunks) if chunks else None
+        # 词面通道索引（不依赖实体链接；见 LexicalIndex 文档）。
+        #
+        # **惰性构建（2026-12-10，冷启动优化）**：`LexicalIndex.__init__` 要对全部
+        # 3695 块分词（3.5 MB 正文、248 万个 CJK bigram），实测 **1.87 s**，
+        # 是 `load_kb` 2.6 s 里的最大单项。但它只在「词面通道」被用到时才需要
+        # （`lex_weight > 0` 且查询真的走到 lex 分支），而进程启动时**一次都用不到**。
+        #
+        # 故改为首次访问时构建（`_lex_index_for` 里的双检锁）。`lex_index` 保留为
+        # 只读属性以维持既有调用面（全仓库只有 `retrieve` 的 1192 行读它），
+        # 语义等价：惰性构建的结果与急切构建逐字节相同（同一函数、同一 chunks 序）。
+        #
+        # 用锁是因为 `retrieve` 会在 `asyncio.to_thread` 里并发调用（见
+        # `roleplay/core/knowledge/channels/compendium.py`），两个线程同时首访会
+        # 各建一份 1.87 s 的索引 —— 除了慢，还会让两份索引分别持有内存。
+        self._lex_index: LexicalIndex | None = None
+        self._lex_index_built = False
+        self._lex_index_lock = threading.Lock()
+        self._lex_chunks: list[Chunk] = list(chunks) if chunks else []
+        # 实体链接的候选名表：按 (长度降序, 名字升序) 编译一次（见 _link_candidates）
+        self._build_link_name_index()
+        # 边打分用的整数索引（见 _compile_edge_index）
+        self._build_edge_index()
+
+    @property
+    def lex_index(self) -> LexicalIndex | None:
+        """词面索引（首次访问时构建，之后复用）。见 `__init__` 的惰性构建说明。"""
+        if self._lex_index_built:
+            return self._lex_index
+        with self._lex_index_lock:
+            # 双检：等锁期间别的线程可能已经建好
+            if not self._lex_index_built:
+                self._lex_index = (
+                    LexicalIndex(self._lex_chunks) if self._lex_chunks else None
+                )
+                self._lex_index_built = True
+        return self._lex_index
 
     # ── ① 实体链接 ──
+
+    def _build_edge_index(self) -> None:
+        """把 27,110 条边编译成整数三元组，供 :meth:`graph_channel` 做向量化打分。
+
+        **为什么**：旧实现逐边执行
+        ``ppr.get(e.src, 0.0) + ppr.get(e.dst, 0.0)``，即**每条边两次 dict 查表**
+        ——实测 27110 条边 × 2 = 54,220 次 ``dict.get``，单次查询 21.9 ms
+        （其中「打分 + 全量排序」占 compendium 通道 47 ms 的 46%）。
+        这与会话里 ``roleplay/core/knowledge/graph_ppr.py`` 已修的
+        「边循环 dict 查表」是**同一个缺陷**，只是那份代码修好了、这份没有。
+
+        本方法在构造期把每条边的两个端点映射成 ``_ppr_csr.index`` 里的**行号**，
+        此后每查询只需一次数组散射 + 整数寻址。
+
+        三个必须守住的性质（都用测试钉住）：
+
+        1. **端点必须能在 CSR 里找到行号**。``build_adjacency`` 产出的邻接表与
+           ``_edges`` 同源，正常情况下恒成立；万一某端点缺失（数据受损），
+           标记 ``node_ok=False`` 并在打分时得 0 分——与旧实现
+           ``ppr.get(name, 0.0)`` 的「查不到按 0 算」**语义相同**。
+        2. **置信度下限 ``max(0.1, conf)`` 在编译期就做掉**（旧实现在每条边上
+           现算 ``max``）。这是纯粹的一次性常量折叠。
+        3. **``sc > 0`` 的筛选条件不能提前折叠**：它同时排除「两端 PPR 皆 0」
+           与「置信度为负」两类边，但 PPR 分数依赖查询，故必须留在每次查询里。
+
+        与 ``pos`` 的配合：``_ppr_csr.nodes`` 来自 ``sorted(adj)``，是**定长**的，
+        故行号在 retriever 生命周期内稳定，编译结果可以长期持有。
+        """
+        index = self._ppr_csr.index
+        n_edges = len(self._edges)
+        src = np.full(n_edges, -1, dtype=np.int64)
+        dst = np.full(n_edges, -1, dtype=np.int64)
+        conf = np.ones(n_edges, dtype=np.float64)
+        for i, e in enumerate(self._edges):
+            s = index.get(e.src)
+            d = index.get(e.dst)
+            if s is not None:
+                src[i] = s
+            if d is not None:
+                dst[i] = d
+            conf[i] = max(0.1, float(getattr(e, "confidence", 1.0) or 0.0))
+        self._edge_src_idx = src
+        self._edge_dst_idx = dst
+        self._edge_conf = conf
+        self._edge_ok = (src >= 0) & (dst >= 0)
+        # 端点齐全的边占比：供 /health 与测试观察，1.0 表示无损
+        self._edge_ok_ratio = float(self._edge_ok.mean()) if n_edges else 1.0
+
+    def _graph_scores_vectorized(
+        self, ppr_arr: np.ndarray, max_edges: int, confidence_floor: float = 0.1
+    ) -> list[tuple[float, int]]:
+        """:meth:`graph_channel` 的打分 + 排序段（整数索引，零 dict 查表）。
+
+        返回 ``[(score, edge_index), ...]``，**已按 (-score, edge_index) 排序并
+        截断到 max_edges**。
+
+        等价性论证（逐项对应旧实现）：
+
+        - 旧式 ``ppr.get(e.src,0.0) + ppr.get(e.dst,0.0)`` → ``a[src]+a[dst]``，
+          端点缺失时旧值取 0.0；这里 ``_edge_ok`` 为假的边整条按 0 处理
+          （它的两个 ``a[...]`` 会是 ``a[-1]``，不是 0），故必须显式掩掉。
+        - 旧式 ``s * max(0.1, confidence)`` → 置信度已在编译期折叠为 ``conf``。
+          为保持「任意 confidence_floor 都等价」，floor 参与编译期值的一致性
+          由调用方保证（本模块只用默认 0.1）。
+        - 旧式 ``if sc > 0`` → ``keep = ok & (sc > 0)``；``NaN > 0`` 为假，两边一致。
+        - 旧式 ``scored.sort(key=lambda kv: -kv[0])`` 是**稳定**排序，等价于按
+          ``(-score, 原下标)`` 全序排。这里用 ``np.lexsort((idx, -score))``——
+          ``lexsort`` 以**最后一个键为主键**，故主键是 ``-score``、次键是
+          ``idx``，与 ``list.sort`` 在平局时保原序完全一致（同 graph_ppr.py 的结论）。
+          这是本项目已经踩过的坑：``np.argpartition`` 在平局时会改变选中的边，
+          实测失效率 44%，**不可用**。
+        """
+        del confidence_floor  # 置信度下限已在 _build_edge_index 折叠
+        if ppr_arr.size == 0 or not self._edges:
+            return []
+        a = ppr_arr
+        ok = self._edge_ok
+        # 端点缺失的边整条按 0 分（a[-1] 会取到末节点分数，必须显式掩掉）
+        s = np.where(ok, a[self._edge_src_idx] + a[self._edge_dst_idx], 0.0)
+        sc = s * self._edge_conf
+        keep = ok & (sc > 0.0)
+        idx = np.nonzero(keep)[0]
+        if idx.size == 0:
+            return []
+        order = np.lexsort((idx, -sc[idx]))
+        picked = idx[order[:max_edges]]
+        return [(float(sc[i]), int(i)) for i in picked]
+
+    def _build_link_name_index(self) -> None:
+        """把 ``link()`` 需要的名字匹配器件编译成构造期一次性的产物。
+
+        **被固定下来的不变量**：``link()`` 依赖的名字遍历序是
+        ``sorted(alias_index, key=lambda k: (-len(k), k))``——它只依赖
+        **(长度, 名字)**，与 query 无关，也与 ``alias_index`` 的插入序无关
+        （后者正是 #39「暖冷不一致」缺陷的根因）。因此这个序是图的一个
+        **静态属性**，可且应当在 ``GraphRetriever`` 构造期算一次。
+
+        ``_name_matches`` 有三个分支，成本结构完全不同，故**分三类**预编译：
+
+        ==========  =========================  ============================
+        类别         判定方式                    本库实际数量（7945 个名字）
+        ==========  =========================  ============================
+        ascii       词边界正则                  55
+        单字 CJK     汉字边界正则                31
+        多字非 ascii  **纯子串**（无边界约束）    7859  ← 全表扫描的代价就在这
+        ==========  =========================  ============================
+
+        前两类合计仅 86 个，逐个正则扫描很便宜；第三类才是热项。对第三类，
+        「``name`` 是 ``ql`` 的子串」**等价于**「``name`` 等于 ``ql`` 的某个
+        长度为 ``len(name)`` 的窗口」——于是可以反过来**枚举 ql 的窗口**查哈希表，
+        把 O(名字数 7945) 换成 O(len(ql)²)；查询串十几字时约 100 次哈希查找。
+        这不是近似：窗口集合与子串集合**恒等**。
+
+        正则本身也在此预编译。原实现每次调用都对每个 ascii 名
+        ``re.compile(...)``（正则缓存虽命中，但 ``re.escape`` + 拼串 +
+        ``all(ord(c)<128 for c in name)`` 的生成器仍逐名执行）。
+        """
+        ascii_names: list[tuple[str, re.Pattern[str]]] = []
+        single_cjk: list[tuple[str, re.Pattern[str]]] = []
+        window_names: dict[str, str] = {}  # 名字 -> 名字（用 dict 当 set，便于 O(1) 判存在）
+        for name in self.graph.alias_index:
+            if not name:
+                # `_name_matches` 对空名恒为 False，直接不收录
+                continue
+            if all(ord(c) < 128 for c in name):
+                ascii_names.append((
+                    name,
+                    re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name.lower()) +
+                               r"(?![A-Za-z0-9_])"),
+                ))
+            elif len(name) == 1:
+                single_cjk.append((
+                    name,
+                    re.compile(r"(?<![\u4e00-\u9fff])" + re.escape(name) +
+                               r"(?![\u4e00-\u9fff])"),
+                ))
+            else:
+                window_names[name] = name
+
+        # 同一类别内按 (-len, name) 排序，与旧全局序在本类别上的**相对序**一致；
+        # 跨类别最后由 _link_candidates 统一归并排序（见那里）。
+        key = lambda kv: (-len(kv[0]), kv[0])  # noqa: E731
+        self._link_ascii: tuple[tuple[str, re.Pattern[str]], ...] = tuple(sorted(ascii_names, key=key))
+        self._link_cjk1: tuple[tuple[str, re.Pattern[str]], ...] = tuple(sorted(single_cjk, key=key))
+        self._link_windows: dict[str, str] = window_names
+        self._link_window_maxlen: int = max((len(n) for n in window_names), default=0)
+
+    def _link_candidates(self, ql: str) -> list[str]:
+        """返回**可能**匹配 ``ql`` 的全部名字，按 ``(-len, name)`` 排序。
+
+        与旧实现 ``[n for n in sorted(alias_index, key=lambda k:(-len(k),k))
+        if _name_matches(n, ql)]`` **逐项相同**（顺序也相同）。三条分支各自
+        只可能命中自己那一类，故合并后统一排序即可复原全局序。
+
+        为什么要统一排序而不是按类别先后喂给调用方：``link()`` 的种子集合
+        在**内容**上其实与遍历序无关（同一 eid 取最大分，且最终
+        ``(-score, -len(name), eid)`` 是全序），但依赖这个论证太脆，
+        直接还原旧序可以零论证地保证等价。
+        """
+        if not ql:
+            return []
+        matched: list[str] = []
+        n = len(ql)
+
+        # ascii：词边界正则（名长超过 query 的必然不匹配，先剪掉）
+        for name, pat in self._link_ascii:
+            if len(name) <= n and pat.search(ql):
+                matched.append(name)
+        # 单字 CJK：汉字边界正则
+        for name, pat in self._link_cjk1:
+            if pat.search(ql):
+                matched.append(name)
+        # 多字非 ascii：枚举 ql 的窗口查表（等价于子串判定）
+        windows = self._link_windows
+        if windows:
+            seen: set[str] = set()
+            top = self._link_window_maxlen
+            for length in range(2, min(n, top) + 1):
+                for i in range(n - length + 1):
+                    w = ql[i:i + length]
+                    if w in windows and w not in seen:
+                        seen.add(w)
+                        matched.append(w)
+        matched.sort(key=lambda k: (-len(k), k))
+        return matched
 
     def link(self, query: str, top_k: int = 6,
              threshold: float = 0.0) -> list[Seed]:
@@ -521,7 +1040,16 @@ class GraphRetriever:
         #   暖进程（Applier 落盘后内存态）与冷启动（自 graph.json 重建）之间不同，
         #   实测 300 题里有 37 题的 seeds 会因此改变（#39 核验，2026-09-27）。
         #   次级键取键本身（字典序），使排序结果与插入序无关，暖冷恒等。
-        cands = sorted(self.graph.alias_index.keys(), key=lambda k: (-len(k), k))
+        #
+        # 性能（2026-12-10）：原实现每次查询都对**全部 7945 个名字**排序
+        # （实测 3.42 ms/查询，占整条 link() 的 46%）。但该排序只依赖 (len, name)，
+        # **与 query 无关**，且 alias_index 由 GraphRetriever 构造期一次性建好、
+        # 生命周期内不变（数据重建会换新 retriever 实例）。故改为构造期编译一次，
+        # 并将结果按「名字长度降序」分桶存为**定长元组的定长元组**（见 _link_name_index）。
+        # 分桶同时给出一个精确的行长上界：候选名字一定是 query 的子串，
+        # 故 len(name) <= len(ql) 恒成立 —— 长度更大的桶**整桶可跳过**。
+        # 这条剪枝是**严格无损**的（不是启发式）：被跳过的名字不可能匹配。
+        cands = self._link_candidates(ql)
         for name in cands:
             if not _name_matches(name, ql):
                 continue
@@ -562,21 +1090,31 @@ class GraphRetriever:
     def graph_channel(self, seeds: list[Seed], damping: float = 0.85,
                       max_iter: int = 50, max_edges: int = 30
                       ) -> tuple[dict[str, float], list[tuple[str, str, str, float]]]:
+        """图通道：种子 → PPR → 边打分 → 证据块。
+
+        PPR 走 :func:`_ppr_on_csr`（numpy 内核）。数值契约：与 dict 版
+        :func:`personalized_pagerank` 的差在 1e-14 量级、边顺序完全一致
+        （见 ``tests/compendium_rag/test_ppr_csr_equivalence.py``）。
+        """
         if not seeds:
             return {}, []
         seed_map = {s.eid: s.score for s in seeds}
-        ppr = personalized_pagerank(self._adj, seed_map, damping, max_iter)
+        # 数组版 PPR：直接拿数组，下游整数寻址，省掉 dict 构造 + 回填两次散射。
+        ppr_arr, names = _ppr_on_csr_array(
+            self._ppr_csr, seed_map, damping=damping, max_iter=max_iter
+        )
+        picked = self._graph_scores_vectorized(ppr_arr, max_edges)
+        if not picked:
+            return {}, []
+        # 注意：这里**不再**构造 `ppr` 的 dict 视图。下游两条路径（边打分、证据块
+        # 归并）全部走 `ppr_arr` 的整数寻址与 `picked` 的下标，没有任何一处需要
+        # 按名字查分。原实现的 `dict(zip(names, (r/mx).tolist()))` 在这里纯粹是
+        # 白付 —— 实测 1.25 ms/查询（占当时 compendium 通道 6%）。
+        # 若将来确有调用方需要 dict，用 `dict(zip(names, ppr_arr.tolist()))` 现造，
+        # 不要把它塞回热路径。
+        del names  # 名字列表仅用于构造上面的可选 dict 视图；此处显式表明不再需要
 
-        scored: list[tuple[float, Edge]] = []
-        for e in self._edges:
-            # 边分 = 两端 PPR 之和 × 置信度：两跳关联自然浮起
-            s = ppr.get(e.src, 0.0) + ppr.get(e.dst, 0.0)
-            sc = s * max(0.1, e.confidence)
-            if sc > 0:
-                scored.append((sc, e))
-        scored.sort(key=lambda kv: -kv[0])
-        scored = scored[:max_edges]
-
+        scored = [(sc, self._edges[i]) for sc, i in picked]
         edges = [(e.src, e.relation, e.dst, sc) for sc, e in scored]
         chunk_scores: dict[str, float] = {}
         for sc, e in scored:

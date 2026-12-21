@@ -1,23 +1,25 @@
-# -*- coding: utf-8 -*-
 """检索测试：实体链接、PPR、三通道融合、证据收集、上下文渲染。
 
 全部离线：向量通道用构造的假索引，不调用 Ollama。
 """
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from compendium_rag.chunker import Chunk
-from compendium_rag.corpus import Turn
 from compendium_rag.extract import ExtractedEntity, ExtractedRelation, Extraction
 from compendium_rag.graph_store import GraphStore
-from compendium_rag.retriever import (ChunkIndex, EntityVectorIndex, Evidence,
-                                      FALLBACK_MARK, GraphRetriever,
-                                      build_adjacency, default_pool_top_n,
-                                      personalized_pagerank,
-                                      resolve_pool_top_n)
-
+from compendium_rag.retriever import (
+    FALLBACK_MARK,
+    ChunkIndex,
+    EntityVectorIndex,
+    Evidence,
+    GraphRetriever,
+    build_adjacency,
+    default_pool_top_n,
+    personalized_pagerank,
+    resolve_pool_top_n,
+)
 
 # ── 构造 ──
 
@@ -541,7 +543,7 @@ def test_context_never_emits_half_block():
     chunks = _mk_long_chunks(spec)
     g = _mk_graph([("A", "认识", "B", "c1", 0.9)])
     r = GraphRetriever(g, chunks)
-    from compendium_rag.retriever import Evidence, RetrievalResult
+    from compendium_rag.retriever import RetrievalResult
     res = RetrievalResult(query="q")
     res.evidence = [Evidence(cid, 1.0 - i * 0.1, {}, 0.0, [])
                     for i, (cid, _) in enumerate(spec)]
@@ -561,7 +563,7 @@ def test_context_head_counts_against_budget():
     g = _mk_graph([("A", "认识", "B", "c1", 0.9)], entities={"A": "角色"})
     g.entities["A"].desc = long_desc
     r = GraphRetriever(g, chunks)
-    from compendium_rag.retriever import Evidence, RetrievalResult
+    from compendium_rag.retriever import RetrievalResult
     res = RetrievalResult(query="q")
     res.evidence = [Evidence("c1", 1.0, {}, 0.0, [])]
     tight = r.context(res, top_k=1, max_chars=500)
@@ -582,7 +584,7 @@ def test_context_skips_oversized_block_and_recycles_share():
     chunks = _mk_long_chunks(spec)
     g = _mk_graph([("A", "认识", "B", "c1", 0.9)])
     r = GraphRetriever(g, chunks)
-    from compendium_rag.retriever import Evidence, RetrievalResult
+    from compendium_rag.retriever import RetrievalResult
     res = RetrievalResult(query="q")
     res.evidence = [Evidence(cid, 1.0, {}, 0.0, []) for cid, _ in spec]
     ctx = r.context(res, top_k=5, max_chars=2000)
@@ -600,7 +602,7 @@ def test_context_costs_use_final_window_width():
     chunks = _mk_long_chunks(spec)
     g = _mk_graph([("A", "认识", "B", "c1", 0.9)])
     r = GraphRetriever(g, chunks)
-    from compendium_rag.retriever import Evidence, RetrievalResult
+    from compendium_rag.retriever import RetrievalResult
     res = RetrievalResult(query="q")
     res.evidence = [Evidence(cid, 1.0, {}, 0.0, []) for cid, _ in spec]
     ctx = r.context(res, top_k=12, max_chars=1600)
@@ -618,7 +620,7 @@ def test_context_numbers_follow_window_order_no_gaps():
     chunks = _mk_long_chunks(spec)
     g = _mk_graph([("A", "认识", "B", "c1", 0.9)])
     r = GraphRetriever(g, chunks)
-    from compendium_rag.retriever import Evidence, RetrievalResult
+    from compendium_rag.retriever import RetrievalResult
     res = RetrievalResult(query="q")
     res.evidence = [Evidence(cid, 1.0, {}, 0.0, []) for cid, _ in spec]
     ctx = r.context(res, top_k=5, max_chars=2000)
@@ -643,7 +645,6 @@ def test_plan_block_window_is_order_preserving_and_bounded():
 
 def test_context_allocator_version_is_declared():
     """R7：版本标必须可读，报告据此分表（v1_tailcut / v2_perblock）。"""
-    from compendium_rag.retriever import (CONTEXT_ALLOCATOR,
-                                          CONTEXT_ALLOCATOR_LEGACY)
+    from compendium_rag.retriever import CONTEXT_ALLOCATOR, CONTEXT_ALLOCATOR_LEGACY
     assert CONTEXT_ALLOCATOR == "v2_perblock"
     assert CONTEXT_ALLOCATOR_LEGACY == "v1_tailcut"

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """图谱存储测试：实体归一、边合并、来源溯源、指纹、落盘往返。"""
 from __future__ import annotations
 
@@ -7,8 +6,7 @@ import json
 import pytest
 
 from compendium_rag.extract import ExtractedEntity, ExtractedRelation, Extraction
-from compendium_rag.graph_store import (SCHEMA_VERSION, Edge, Entity, GraphStore,
-                                        canonical_pick, fingerprint_of)
+from compendium_rag.graph_store import SCHEMA_VERSION, GraphStore, canonical_pick, fingerprint_of
 
 
 def _ex(ents, rels):

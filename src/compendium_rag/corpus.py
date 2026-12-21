@@ -1,16 +1,50 @@
-# -*- coding: utf-8 -*-
 """Compendium 简体中文剧情 → 结构化语料。
 
-数据形态（``tmp_probe/scan_format.py`` 全量扫描 151 篇确认）：
+数据形态分两代，解析器**同时支持**（2026-12-14 上游重构后必须兼容两代）：
+
+**旧版**（``readable/story_zh_CN_chapter_edition``，151 篇，已从上游移除）：
 
     # 篇名
     ## 目录                      ← 目录区，丢弃
     ## Part 1 · 摇滚电台          ← H2 = Part
     ### 序章0-1 `script 100001`  ← H3 = 剧情单元（scene）
-    **维尔汀**：台词              ← 对话（80,152 行，全角冒号）
-    是雨声。                      ← 旁白（33,148 行）
-    > 【标题卡】1966英国伦敦        ← 引用/标题卡（3,134 行）
+    **维尔汀**：台词              ← 对话（**全角冒号在 ``**`` 之外**）
+    是雨声。                      ← 旁白
+    > 【标题卡】1966英国伦敦        ← 引用/标题卡
     音效-掌声（热情的）             ← 制作备注（非正典，丢弃）
+
+**新版**（``readable/story_reader_linked/zh-CN``，148 篇，国服 4.1 基线）：
+
+    # 11101 · 雷米特杯失窃案      ← H1 = 章（编号 · 标题）
+    - 剧情单元：`16`              ← 头部元信息
+    - 小径：`14`
+    无数细小巧合碰撞出的街头喜剧    ← 章宣传语（非正文，丢弃）
+    ## 目录                       ← 目录区，丢弃
+    <a id="episode-1110101"></a>
+    ## 1110101 · 领衔的人们        ← **H2 = 剧情单元（scene）**
+    > 再见，母亲。将您那些怨怼…     ← 单元副标题（引用）
+    <!-- reader-body:start -->     ← **正文区起点**
+    彼得堡卧室内                   ← 旁白（地点行）
+    **报童:** 大新闻！              ← 对话（**半角冒号在 ``**`` 之内**）
+    > **标题卡：** TO BE CONTINUED ← 标题卡
+    > **选项 1：** 没错，那就是我们  ← 选项（分支台词）
+    ### 段落 1 · `script 101401`   ← **H3 = 段落（连载剧情的分节）**
+    ### 小径 · 改装飞行             ← **H3 = 小径（夹在单元内的小场景）**
+    <!-- reader-body:end -->
+    <details><summary>客户端原文</summary>
+    <!-- client-body:start --> … <!-- client-body:end -->  ← **旧版原文，重复收录，丢弃**
+    </details>
+
+三处**必须**按新版处理的差异（否则解析结果会错得很安静）：
+
+1. **H2/H3 的语义对调**：新版 H2 才是剧情单元，H3 退化为单元内部的段落/小径。
+   若沿用旧版「H2=Part、H3=scene」，148 篇里 1636 个单元会被压成 147 个 Part、
+   单元变成 scene，图谱的场景边界与 ``script_id`` 归属全部错位。
+2. **冒号位置**：旧版 ``**维尔汀**：台词``，新版 ``**报童:** 台词``（冒号在 ``**`` 内）。
+   只认旧式会让新版 110,584 行对话**全部退化成旁白**，说话人归属彻底丢失。
+3. **``client-body`` 是 ``reader-body`` 的旧版重复收录**（实测 473 对成对单元，
+   字符集覆盖率中位 97.4%）。两者都收会把同一段剧情入库两遍，
+   抽取配额翻倍且图谱边权重被重复计数。
 
 本模块只做**确定性解析**：不调用任何模型，不改写一个字台词。
 """
@@ -26,9 +60,15 @@ from pathlib import Path
 RE_H1 = re.compile(r"^#\s+(?P<t>.+?)\s*$")
 RE_H2 = re.compile(r"^##\s+(?P<t>.+?)\s*$")
 RE_H3 = re.compile(r"^###\s+(?P<t>.+?)\s*$")
-# 对话：**说话人**：正文（全角冒号为主，兼容半角）；允许 `- ` 列表前缀
-RE_DIALOGUE = re.compile(
+# 对话两种形态（2026-12-14 起两代语料并存）：
+#   旧版 `**维尔汀**：台词`   —— 冒号在 ** 之外
+#   新版 `**报童:** 大新闻！` —— 冒号在 ** 之内
+# 用两个分支而不是「`\*\*...\*\*` 可选冒号」的单条正则，是为了让 `sp` 永远
+# 不带冒号（`**报童:**` 若被贪婪匹配会得到 `报童:`，说话人名里残留冒号）。
+RE_DIALOGUE_OUT = re.compile(
     r"^(?:[-*+]\s+)?\*\*(?P<sp>.+?)\*\*\s*[：:]\s*(?P<tx>.*)$")
+RE_DIALOGUE_IN = re.compile(
+    r"^(?:[-*+]\s+)?\*\*(?P<sp>.+?)\s*[：:]\*\*\s*(?P<tx>.*)$")
 RE_ANCHOR = re.compile(r"^\s*<a\s+id=[^>]*>\s*</a>\s*$", re.I)
 RE_NAV_MARK = re.compile(r"reading-navigation:(start|end)")
 RE_TOC_HEAD = re.compile(r"^##\s*目录\s*$")
@@ -37,6 +77,33 @@ RE_QUOTE = re.compile(r"^\s*>\s?(?P<t>.*)$")
 RE_TITLE_CARD = re.compile(r"^\s*[【\[]\s*标题卡\s*[】\]]\s*(?P<t>.*)$")
 RE_SCRIPT_SUFFIX = re.compile(r"\s*`script\s*(?P<sid>\d+)`\s*$")
 RE_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+# ── 新版（story_reader_linked）专用标记 ──
+# 正文区：只有这两个标记之间的行才是正典剧情。区外的裸行是章宣传语
+# （如「无数细小巧合碰撞出的街头喜剧」）或小径的道具说明，不是台词。
+RE_BODY_START = re.compile(r"^<!--\s*reader-body:start\s*-->$")
+RE_BODY_END = re.compile(r"^<!--\s*reader-body:end\s*-->$")
+# 折叠区（<details>…</details>）：内含 client-body，是 reader-body 的旧版重复收录。
+# 整段必须丢弃——实测 473 对成对单元字符覆盖率中位 97.4%，收了就是重复入库。
+RE_DETAILS_OPEN = re.compile(r"^\s*<details\b", re.I)
+RE_DETAILS_CLOSE = re.compile(r"^\s*</details>\s*$", re.I)
+RE_SUMMARY = re.compile(r"^\s*</?summary\b", re.I)
+# H2/H3 的编号前缀：`11401 · 空中戏法` / `段落 1 · `script 101401`` / `小径 · 改装飞行`
+RE_EPISODE_NO = re.compile(r"^(?P<no>\d{3,})\s*·\s*")
+RE_PARA_NO = re.compile(r"^段落\s*(?P<n>\d+)\s*·")
+RE_TRAIL_HEAD = re.compile(r"^小径\s*·")
+# 小径的元信息行：`- 元素：`1140101`` / `- 说明：…` / `- 操作：…`
+RE_TRAIL_META = re.compile(r"^-\s*(?:元素|说明|操作|分类|章节 ID|剧情单元|小径)\s*[：:]\s*")
+# 选项行：`> **选项 1：** 没错，那就是我们` / `- **选项：** …`
+RE_OPTION = re.compile(r"^\s*[-*>]\s*\*\*选项\s*\d*\s*[：:]\s*\*\*\s*(?P<t>.*)$")
+# 副标题行：`> **副标题：** 只是一块来自过去的碎片。`
+RE_SUBTITLE = re.compile(r"^\s*>\s*\*\*副标题\s*[：:]\s*\*\*\s*(?P<t>.*)$")
+# 标题卡：新版为 `> **标题卡：** 星`（冒号在 ** 内），旧版为 `> 【标题卡】星`
+RE_TITLE_CARD2 = re.compile(r"^\s*>\s*\*\*标题卡\s*[：:]\s*\*\*\s*(?P<t>.*)$")
+# 说话人名里的转义下划线与批次后缀：`警察\_1` → `警察`
+RE_SPEAKER_JUNK = re.compile(r"\\_|[_＿]\d+$")
+# Markdown 分隔线 `***` / `* * *`（新版正文里 2,443 行）：不是台词
+RE_STARS = re.compile(r"^\*{3,}$|^(?:\*\s*){3,}$")
 
 # ── 制作/美术备注（非剧情内容）──
 # 这些行混在正文里，若不剔除会污染抽取与检索。但**判据必须是"形态"而非"含关键词"**：
@@ -120,6 +187,27 @@ def is_generic_speaker(name: str) -> bool:
     return bool(GENERIC_SPEAKER.match(n))
 
 
+def clean_speaker(name: str) -> str:
+    """规范化说话人名。
+
+    新版语料实测两类脏数据（全语料仅 37 行，但会污染实体图谱）：
+
+    - ``警察\\_1`` / ``？？？\\_2``：批量登场角色用「反斜杠+下划线+序号」区分，
+      反斜杠是 Markdown 转义残留，序号是同一角色的第 N 次出场——
+      去掉后才是可链接的角色名（``警察``）。
+    - 名字里残留的 ``*`` / 反引号（加粗嵌套或代码标记未剥离）。
+
+    空名返回 ``""``（调用方据此降级为旁白）。
+    """
+    n = (name or "").strip()
+    if not n:
+        return ""
+    n = n.replace("\\", "")
+    n = RE_SPEAKER_JUNK.sub("", n)
+    n = n.replace("*", "").replace("`", "").strip()
+    return n
+
+
 @dataclass
 class Turn:
     """一行剧情内容。"""
@@ -170,32 +258,86 @@ class Chapter:
         return sum(len(s.turns) for p in self.parts for s in p.scenes)
 
 
+_RE_MD_BOLD = re.compile(r"\*\*(?P<x>.+?)\*\*")
+_RE_MD_ITALIC = re.compile(r"(?<!\*)\*(?!\*)(?P<x>.+?)(?<!\*)\*(?!\*)")
+_RE_MD_CODE = re.compile(r"`(?P<x>[^`]*)`")
+_RE_MD_LINK = re.compile(r"\[(?P<x>[^\]]*)\]\([^)]*\)")
+_RE_MD_BR = re.compile(r"<br\s*/?>", re.I)
+_RE_MD_TAG = re.compile(r"</?(?:div|p|span|em|strong|b|i|u|sup|sub)\b[^>]*>", re.I)
+
+
 def _clean_line(line: str) -> str:
-    """去 Markdown 行内标记，保留文本。"""
+    """去 Markdown 行内标记，保留文本。
+
+    **性能（2026-12-08 实测）**：这 6 个正则原先是**函数内字面量**，
+    每次调用都要走 `re.sub` → `re._compile` → 查 `re._cache`。
+    全量语料 151 篇 × 约 2600 行 = **39 万次调用**，cProfile 显示
+    `re.sub` 占 4.45s、其中 `_compile` 占 2.0s、**242 万次编译尝试**
+    （6 × 39 万，绝大多数是缓存查找而非命中路径上的快速返回）。
+
+    改为模块级预编译后：每条正则只编译一次，`_clean_line` 直接调 `pattern.sub`。
+    **输出逐位不变**（同一 pattern、同一 flags、同一替换串），
+    由 `tests/compendium_rag/test_corpus.py` 的既有断言与
+    `test_clean_line_matches_literal_regex` 共同锁定。
+    """
     t = line.strip()
-    t = re.sub(r"\*\*(?P<x>.+?)\*\*", r"\g<x>", t)      # 残留加粗
-    t = re.sub(r"(?<!\*)\*(?!\*)(?P<x>.+?)(?<!\*)\*(?!\*)", r"\g<x>", t)
-    t = re.sub(r"`(?P<x>[^`]*)`", r"\g<x>", t)
-    t = re.sub(r"\[(?P<x>[^\]]*)\]\([^)]*\)", r"\g<x>", t)  # 链接取文字
-    t = re.sub(r"<br\s*/?>", "\n", t, flags=re.I)
-    t = re.sub(r"</?(?:div|p|span|em|strong|b|i|u|sup|sub)\b[^>]*>", "", t, flags=re.I)
+    t = _RE_MD_BOLD.sub(r"\g<x>", t)      # 残留加粗
+    t = _RE_MD_ITALIC.sub(r"\g<x>", t)
+    t = _RE_MD_CODE.sub(r"\g<x>", t)
+    t = _RE_MD_LINK.sub(r"\g<x>", t)      # 链接取文字
+    t = _RE_MD_BR.sub("\n", t)
+    t = _RE_MD_TAG.sub("", t)
     return t.strip()
 
 
+def _strip_episode_no(t: str) -> tuple[str, str]:
+    """``11401 · 空中戏法`` → ``("空中戏法", "11401")``；无编号时返回原串与空串。"""
+    m = RE_EPISODE_NO.match(t)
+    if not m:
+        return t.strip(), ""
+    return t[m.end():].strip(), m.group("no")
+
+
+def _split_title(t: str) -> tuple[str, str]:
+    """把 H1 标题拆成 (编号, 标题)。
+
+    新版 ``# 114 · 应门者`` → ``("114", "应门者")``；
+    旧版 ``# 此即明日``      → ``("", "此即明日")``。
+    """
+    m = RE_EPISODE_NO.match(t)
+    if m:
+        return m.group("no"), t[m.end():].strip()
+    return "", t.strip()
+
+
 def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
-    """解析单篇 .md → Chapter。"""
+    """解析单篇 .md → Chapter（同时兼容旧版 chapter_edition 与新版 reader_linked）。
+
+    两种格式的**结构差异**决定了这个函数的形状：
+
+    - 旧版：``## Part`` 是 Part，``### 序章0-1 `script N``` 是 scene。
+    - 新版：``## 11401 · 单元名`` 是 scene，``### 段落 1 · `script N``` 是单元内的
+      分段（**并入同一 scene，不各自成为 scene**），``### 小径 · 名`` 是夹带的
+      小场景（**单独成为一个 scene**，因为它是玩家侧的另一段剧情）。
+
+    判定方式：**看 H2 是否带 ``编号 · `` 前缀**。新版 H2 一律有（1636/1636），
+    旧版 H2 一律是 ``Part N · 名`` 或 ``目录``，不会匹配 ``^\\d{3,}\\s*·``。
+    这比"目录名判断"稳，因为同一份代码要能读两代语料做回归对比。
+    """
     raw = path.read_text(encoding="utf-8")
     lines = raw.splitlines()
     if not lines or not RE_H1.match(lines[0]):
         return None
-    title = RE_H1.match(lines[0]).group("t")
-    ch = Chapter(doc_id=doc_id, title=title, category=category,
-                 source_file=path.name)
+    h1 = RE_H1.match(lines[0]).group("t")
+    h1_no, h1_title = _split_title(h1)
+    ch = Chapter(doc_id=doc_id, title=h1_title, category=category,
+                 source_file=path.name, chapter_id=h1_no)
 
-    # 头部元信息（H1 到第一个 `---` 之间）
-    head_end = next((i for i, l in enumerate(lines) if RE_HR.match(l.strip())), 0)
-    for l in lines[1:head_end]:
-        s = l.strip().lstrip("-").strip()
+    # 头部元信息（H1 到第一个 `---` 或第一个 `## ` 之间）
+    head_end = next((i for i, line in enumerate(lines)
+                     if RE_HR.match(line.strip()) or RE_H2.match(line.strip())), 0)
+    for line in lines[1:head_end]:
+        s = line.strip().lstrip("-").strip()
         if s.startswith("章节 ID"):
             ch.chapter_id = s.split("：", 1)[-1].strip().strip("`")
         elif s.startswith("剧情单元"):
@@ -203,12 +345,18 @@ def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
 
     in_nav = False
     in_toc = False
+    in_body = False          # 新版：处于 <!-- reader-body:start/end --> 之间
+    in_details = False       # 新版：处于 <details>…</details>（client-body 重复区）
+    # 整篇是否带 reader-body 标记：不带时必须关掉「区外跳过」门禁，
+    # 否则这 2 篇（28101 / 316001）会被解析成空篇而静默丢失。
+    has_body_markers = "reader-body:start" in raw
     part: Part | None = None
     scene: Scene | None = None
 
     def ensure_part() -> Part:
         nonlocal part
         if part is None:
+            # 新版没有 Part 层：整章自成一个匿名 Part，Part 位保留以复用旧 API
             part = Part(title="")
             ch.parts.append(part)
         return part
@@ -221,9 +369,38 @@ def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
             p.scenes.append(scene)
         return scene
 
+    def add(kind: str, speaker: str, text: str) -> None:
+        ensure_scene().turns.append(Turn(kind, speaker, text))
+
     for raw_line in lines[head_end:]:
         line = raw_line.rstrip()
         s = line.strip()
+
+        # ── 折叠区：正文行跳过，但**结构行（H3 分节/小径）仍要读** ──
+        # 实测新版 1,045 个 H3 全部落在 client-body 内、reader-body 内为 0：
+        # 上游把「分节结构」与「旧版正文」一起放进了 <details> 折叠区。
+        # 若整段跳过，148 篇会丢掉全部 `script NNNNNN`（`script_id` 100% 为空）
+        # 与 `小径` 段落边界。故这里**只放行 H3 结构行**，其余正文行跳过
+        # （它们是 reader-body 的重复收录，收了就是同一段剧情入库两遍）。
+        # 注：H2（剧情单元）在新版位于折叠区**之外**，不需要在此放行。
+        if RE_DETAILS_OPEN.match(s):
+            in_details = True
+            continue
+        if in_details:
+            if RE_DETAILS_CLOSE.match(s):
+                in_details = False
+                continue
+            if not RE_H3.match(s):
+                continue
+            # H3 结构行：继续走下方统一的 H3 处理分支
+
+        # ── 正文区开关 ──
+        if RE_BODY_START.match(s):
+            in_body = True
+            continue
+        if RE_BODY_END.match(s):
+            in_body = False
+            continue
 
         # 导航块（成对跳过，避免中间的链接行漏进正文）
         if RE_NAV_MARK.search(s):
@@ -254,9 +431,22 @@ def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
 
         m2 = RE_H2.match(s)
         if m2:
-            part = Part(title=m2.group("t"))
-            ch.parts.append(part)
-            scene = None
+            t = m2.group("t")
+            no, name = _split_title(t)
+            if no:
+                # 新版：H2 就是剧情单元（scene）。编号即 units 的天然主键。
+                part = Part(title="")
+                ch.parts.append(part)
+                sc = Scene(title=name or no, script_id="")
+                part.scenes.append(sc)
+                scene = sc
+                if not ch.chapter_id:
+                    ch.chapter_id = no[:3] if len(no) > 3 else no
+            else:
+                # 旧版：H2 是 Part
+                part = Part(title=t)
+                ch.parts.append(part)
+                scene = None
             continue
 
         m3 = RE_H3.match(s)
@@ -267,49 +457,103 @@ def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
             if ms:
                 sid = ms.group("sid")
                 t = RE_SCRIPT_SUFFIX.sub("", t)
-            sc = Scene(title=t.strip(), script_id=sid)
-            ensure_part().scenes.append(sc)
-            scene = sc
+            t = t.strip()
+            if RE_TRAIL_HEAD.match(t):
+                # 新版小径：**单独成一个 scene**（玩家侧的另一段剧情，
+                # 与所属单元正文并列而非其子节）。标题去掉 `小径 · ` 前缀。
+                sc = Scene(title=RE_TRAIL_HEAD.sub("", t).strip() or "小径",
+                           script_id=sid)
+                ensure_part().scenes.append(sc)
+                scene = sc
+            elif scene is not None and (RE_PARA_NO.match(t) or sid):
+                # 新版段落：同一 scene 内的分节（`段落 1 · script N`）。
+                # **不新建 scene**——否则一个 25 单元的章会炸成上百个碎片 scene，
+                # 分块边界与 script_id 归属都会错。
+                if sid and not scene.script_id:
+                    scene.script_id = sid
+            else:
+                # 旧版：H3 是 scene
+                sc = Scene(title=t, script_id=sid)
+                ensure_part().scenes.append(sc)
+                scene = sc
             continue
 
         if RE_H1.match(s):          # 多余的 H1，忽略
             continue
 
-        # 对话
-        md = RE_DIALOGUE.match(s)
+        # ── 以下为内容行 ──
+        # 新版正文区之外的行（章宣传语、小径道具说明）不是台词。
+        # 只有 `- 元素：` 这类元信息在区外也允许，但它们也不该进 turns，
+        # 因此区外**一律跳过**。
+        #
+        # 例外：少数篇目（实测 2 篇：`28101-于洪流中`、`316001-伊芙琳玩法剧情`）
+        # 全文没有 reader-body 标记，正文直接裸放在 H2 之下。若一刀切按区外跳过，
+        # 这两篇会被解析成 0 轮次而整篇丢失。故**整篇无 reader-body 时关闭门禁**。
+        if not in_body and _is_reader_linked(path) and has_body_markers:
+            continue
+
+        if not s.strip("-* \t"):
+            continue
+
+        # Markdown 分隔线 `***`：不是台词（新版正文区 2,443 行）
+        if RE_STARS.match(s):
+            continue
+
+        # 小径元信息行 `- 元素：`1140101`` / `- 说明：…` / `- 操作：…`
+        if RE_TRAIL_META.match(s):
+            continue
+
+        # 对话（新版冒号在 ** 内，旧版在 ** 外）
+        md = RE_DIALOGUE_OUT.match(s) or RE_DIALOGUE_IN.match(s)
         if md:
             tx = _clean_line(md.group("tx"))
-            sp = _clean_line(md.group("sp"))
+            sp = clean_speaker(_clean_line(md.group("sp")))
             if sp:
                 # 台词内容整体是制作备注的（`**助理希曼**：场景-…-走廊`）丢弃；
                 # 但以关键词+逗号开头的**真台词**保留（in_dialogue=True）
                 if tx and is_production_note(tx, in_dialogue=True):
                     continue
-                ensure_scene().turns.append(Turn("dialogue", sp, tx))
+                add("dialogue", sp, tx)
                 continue
 
         # 制作备注 / 转场标记：丢弃（非正典）
         if is_production_note(s):
             continue
 
-        # 引用 / 标题卡
+        # 引用行：副标题 / 标题卡 / 选项 / 普通引用
         mq = RE_QUOTE.match(s)
         if mq:
             t = _clean_line(mq.group("t"))
             if not t:
                 continue
+            # 新版标题卡 `> **标题卡：** 星`
+            m2c = RE_TITLE_CARD2.match(s)
+            if m2c:
+                add("title_card", "", _clean_line(m2c.group("t")))
+                continue
+            # 副标题：单元摘要，不是台词；丢弃（与旧版 chunker 的
+            # `_merge_small` 注释一致：这类行单开块必然抽出 0 实体）
+            if RE_SUBTITLE.match(s):
+                continue
+            # 选项：玩家选择支，是真实剧情内容 → 记为 quote
+            mo = RE_OPTION.match(s)
+            if mo:
+                body = _clean_line(mo.group("t"))
+                if body:
+                    add("quote", "", body)
+                continue
             mt = RE_TITLE_CARD.match(t)
             if mt:
-                ensure_scene().turns.append(Turn("title_card", "", mt.group("t").strip()))
+                add("title_card", "", mt.group("t").strip())
             else:
-                ensure_scene().turns.append(Turn("quote", "", t))
+                add("quote", "", t)
             continue
 
         # 列表项兜底：`- xxx` / `1. xxx`
         s2 = re.sub(r"^(?:[-*+]\s+|\d+\.\s+)", "", s).strip()
         if not s2:
             continue
-        ensure_scene().turns.append(Turn("narration", "", _clean_line(s2)))
+        add("narration", "", _clean_line(s2))
 
     # 去掉空壳 scene / part
     kept: list[Part] = []
@@ -318,7 +562,16 @@ def parse_chapter(path: Path, category: str, doc_id: str) -> Chapter | None:
         if p.scenes:
             kept.append(p)
     ch.parts = kept
-    return ch if ch.parts else None
+    if not ch.parts:
+        return None
+    if not ch.chapter_id:
+        ch.chapter_id = h1_no
+    return ch
+
+
+def _is_reader_linked(path: Path) -> bool:
+    """该文件是否属于新版 ``story_reader_linked`` 语料（决定是否启用正文区门禁）。"""
+    return "story_reader_linked" in path.parts
 
 
 def doc_id_for(category: str, path: Path) -> str:

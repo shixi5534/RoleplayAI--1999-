@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """嵌入客户端（本地 Ollama bge-m3）。
 
 为什么嵌入留在本地而抽取走云端：云端网关（``127.0.0.1:7863``）实测**不提供**
@@ -68,7 +67,7 @@ class OllamaEmbedder:
                 for attempt in range(3):
                     try:
                         return await self._one_batch(b)
-                    except Exception as exc:  # noqa: BLE001
+                    except Exception as exc:
                         if attempt == 2:
                             raise
                         logger.warning("嵌入重试 %d: %s", attempt + 1, exc)

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """P4 作答通路的**离线**测试：装配契约 + 文本模式传输。
 
 全部不需要网络：``CloudLLM`` 的 httpx 客户端在进入上下文后被换成
@@ -12,9 +11,14 @@ import json
 import httpx
 import pytest
 
-from compendium_rag.compose import (ANSWER_SYSTEM_PROMPT, CONTEXT_EMPTY_NOTICE,
-                                    answer, compose, render_prompt,
-                                    render_role_card)
+from compendium_rag.compose import (
+    ANSWER_SYSTEM_PROMPT,
+    CONTEXT_EMPTY_NOTICE,
+    answer,
+    compose,
+    render_prompt,
+    render_role_card,
+)
 from compendium_rag.graph_store import Entity
 from compendium_rag.llm import CloudLLM, LLMError, LLMResult
 

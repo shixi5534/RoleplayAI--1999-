@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """谓语受控化策略测试（P1）：方向优先于合规。
 
 全部离线。核心不变量有三条：
@@ -12,10 +11,17 @@ import json
 
 import pytest
 
-from compendium_rag.relation_norm import (DIRECTION_POLICY_PATH, DROP_REASONS,
-                                          INVERSE_MAP_PATH, OVERRIDES_PATH,
-                                          DirectionPolicy, Mapped, VocabTables,
-                                          default_tables, map_relation)
+from compendium_rag.relation_norm import (
+    DIRECTION_POLICY_PATH,
+    DROP_REASONS,
+    INVERSE_MAP_PATH,
+    OVERRIDES_PATH,
+    DirectionPolicy,
+    Mapped,
+    VocabTables,
+    default_tables,
+    map_relation,
+)
 
 
 def _t(**kw) -> VocabTables:

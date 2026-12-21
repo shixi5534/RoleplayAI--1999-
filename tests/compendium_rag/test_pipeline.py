@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """管线测试：语料→分块→图谱→索引的编排、指纹校验、加载。
 
 全部离线：不调用云端 LLM，也不依赖 Ollama（向量索引部分用构造向量）。
@@ -12,7 +11,7 @@ import pytest
 from compendium_rag import pipeline as P
 from compendium_rag.chunker import chunk_corpus
 from compendium_rag.extract import ExtractedEntity, ExtractedRelation, Extraction
-from compendium_rag.graph_store import GraphStore, fingerprint_of
+from compendium_rag.graph_store import GraphStore
 
 
 def _ex(ents, rels):
@@ -27,7 +26,8 @@ def _ex(ents, rels):
 def test_build_corpus_writes_and_reloads(isolated_settings, all_chapters):
     chapters, stats = P.build_corpus(isolated_settings, write=True)
     assert isolated_settings.corpus_path.exists()
-    assert stats["chapters"] == 151
+    # 2026-12-14 语料重构：151 篇（旧格式）→ 147 篇（story_reader_linked / 国服 4.1）
+    assert stats["chapters"] == 147
     back = P.load_chapters(isolated_settings)
     assert len(back) == len(chapters)
 
@@ -36,7 +36,7 @@ def test_load_chapters_falls_back_to_source(isolated_settings):
     """corpus.json 不存在时直接从 Compendium 源解析（不依赖落盘产物）。"""
     assert not isolated_settings.corpus_path.exists()
     chapters = P.load_chapters(isolated_settings)
-    assert len(chapters) == 151
+    assert len(chapters) == 147
 
 
 # ── 分块阶段 ──

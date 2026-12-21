@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """图谱存储：实体/边/别名，原子落盘，来源溯源。
 
 设计取舍：
@@ -191,7 +190,6 @@ class GraphStore:
         # ① 收集
         obs_entities: dict[str, dict] = {}     # name -> {types, aliases, descs}
         obs_edges: list[tuple[str, str, str, float, str, str]] = []
-        chunk_speakers: dict[str, list[str]] = {}
 
         for chunk_id, ex in per_chunk:  # type: ignore[assignment]
             if ex is None or not getattr(ex, "ok", True):
@@ -233,7 +231,7 @@ class GraphStore:
         self.entities.clear()
         self.alias_index.clear()
         name_to_eid: dict[str, str] = {}
-        for root, members in groups.items():
+        for _root, members in groups.items():
             # 各写法的观察次数 = 被抽到的次数 + 被声明为别名的次数，
             # 用于挑选"语料里最常用的叫法"作为规范名
             obs_count: dict[str, int] = {}

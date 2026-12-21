@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """构建与加载编排：语料 → 分块 → 云端抽取 → 图谱 → 向量索引。
 
 每步都有独立落盘产物与指纹，支持断点续跑（抽取缓存命中即跳过）。
@@ -15,11 +14,17 @@ from pathlib import Path
 
 from .chunker import Chunk, chunk_corpus, chunks_stats
 from .config import Settings, get_settings
-from .corpus import (corpus_fingerprint, corpus_stats, load_corpus,
-                     load_corpus_json, save_corpus)
+from .corpus import corpus_fingerprint, corpus_stats, load_corpus, load_corpus_json, save_corpus
 from .embedder import OllamaEmbedder
-from .extract import (NORMALIZER_VERSION, PROMPT_VERSION, Extraction,
-                      ExtractionCache, cache_key, extract_chunk_raw, normalize)
+from .extract import (
+    NORMALIZER_VERSION,
+    PROMPT_VERSION,
+    Extraction,
+    ExtractionCache,
+    cache_key,
+    extract_chunk_raw,
+    normalize,
+)
 from .graph_store import GraphStore, fingerprint_of
 from .llm import CloudLLM
 from .retriever import ChunkIndex, EntityVectorIndex, GraphRetriever
@@ -68,9 +73,77 @@ def load_chapters(settings: Settings) -> list:
     return load_corpus(settings.source_dir, settings.categories)
 
 
+# ── 进程内解析缓存（2026-12-08）──
+#
+# **为什么需要**：`load_kb` → `load_chunks` → `load_chapters` 这条链每次都要
+# 把 151 篇 .md 从头解析一遍（实测 1.55 s / 次）。测试套件里有 5 个用例各自
+# `load_kb()` 一次，白烧约 8 s；评测脚本连续检索时同样每建一次 KB 就重解析。
+#
+# **为什么按 mtime 而不是"只缓存一次"**：语料文件可能在同进程内被重建
+# （`build_corpus(write=True)` 之后立刻读回来验证，就是本文件自己的用法）。
+# 纯永久缓存会让"写完读回来"读到旧数据——那是正确性事故，不是性能问题。
+# 故键 = (corpus_path, mtime_ns, size)；三者任一变化就重新解析。
+#
+# **为什么缓存键还要含 categories/source_dir**：无 corpus_path 时走
+# `load_corpus(source_dir, categories)`，不同类别集合产出不同结果。
+#
+# **为什么缓存"只读副本"而不是原对象**：`Chapter` 是 dataclass，调用方可能
+# 就地修改（`chunk_corpus` 不修改，但外部脚本未必）。这里返回 `copy.deepcopy`
+# 太贵（151 篇 × 数千行），改为在文档里明确契约：**调用方不得就地修改返回值**，
+# 并只缓存"从磁盘反序列化出来的"那一份（它本来就是一次性产物）。
+#
+# 上限 4 条：生产路径只有"真实 data_dir"与测试的若干临时目录，4 足够且
+# 防止测试间无限累积（每条缓存约 10 MB 的内存对象图）。
+_CHAPTER_CACHE: dict[tuple, list] = {}
+_CHAPTER_CACHE_MAX = 4
+
+
+def _corpus_cache_key(settings: Settings) -> tuple | None:
+    """返回语料缓存键；无法确定（文件不存在/stat 失败）时返回 None（不缓存）。"""
+    p = settings.corpus_path
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (str(p), st.st_mtime_ns, st.st_size)
+
+
+def load_chapters_cached(settings: Settings) -> list:
+    """`load_chapters` 的带缓存版本（语义相同，只在未变化时复用解析结果）。
+
+    调用方**不得就地修改**返回值——它是共享对象。
+    """
+    if not settings.corpus_path.exists():
+        # 无落盘语料：必须现场解析源目录。这条路径无法用 mtime 判失效
+        # （源目录有很多文件），故**不缓存**，保持与 load_chapters 完全一致。
+        return load_corpus(settings.source_dir, settings.categories)
+    key = _corpus_cache_key(settings)
+    if key is None:
+        return load_corpus_json(settings.corpus_path)
+    hit = _CHAPTER_CACHE.get(key)
+    if hit is not None:
+        return hit
+    chapters = load_corpus_json(settings.corpus_path)
+    if len(_CHAPTER_CACHE) >= _CHAPTER_CACHE_MAX:
+        _CHAPTER_CACHE.pop(next(iter(_CHAPTER_CACHE)))
+    _CHAPTER_CACHE[key] = chapters
+    return chapters
+
+
+def clear_chapter_cache() -> None:
+    """清空语料解析缓存（测试 / 配置热切换用；生产不需要）。"""
+    _CHAPTER_CACHE.clear()
+
+
 def load_chunks(settings: Settings) -> list[Chunk]:
-    """重建分块（确定性，无需落盘；如需落盘见 save_chunks）。"""
-    return chunk_corpus(load_chapters(settings), settings)
+    """重建分块（确定性，无需落盘；如需落盘见 save_chunks）。
+
+    走 `load_chapters_cached`：分块本身是纯函数（同一 chapters + settings 必得
+    同一 chunks），故语料未变时省掉的是"重新解析 151 篇 md"这 1.5 s。
+    **不复用 chunks 结果**：`chunk_corpus` 只花 ~90 ms，缓存它引入的失效面
+    （settings 的任何字段都可能影响分块）远大于收益。
+    """
+    return chunk_corpus(load_chapters_cached(settings), settings)
 
 
 def save_chunks(chunks: list[Chunk], path: Path) -> None:
@@ -175,7 +248,7 @@ async def extract_all(settings: Settings, chunks: list[Chunk],
                     "排除故障后重跑 build 可**续传**（已完成块零成本跳过）。",
                     ok_n, len(todo))
 
-    report.extracted = sum(1 for c, _ in todo if results.get(c.chunk_id, None)
+    report.extracted = sum(1 for c, _ in todo if results.get(c.chunk_id)
                            and results[c.chunk_id].ok)
     report.failed = sum(1 for c, _ in todo
                         if not (results.get(c.chunk_id) and results[c.chunk_id].ok))
