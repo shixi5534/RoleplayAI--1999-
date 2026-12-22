@@ -8,6 +8,12 @@
 > 原文未丢失：每条下方记录了来源路径与 SHA-16；两个删除前快照标签
 > `backup-pre-testdocs-cleanup`（2026-09-29）与 `backup-pre-docsclean-20261021`（2026-10-21），
 > 可用 `git show <tag>:<path>` 找回原文。
+>
+> ⚠️ **2026-12-22 备注（读旧条目时须知）**：本文件大量条目里提到的 `scripts/xxx.py`
+> 多数已在 12-22 的脚本清理中删除（431 个，见 `git show 9e7a4fa --stat`）；
+> 正文**不改**（历史记录），要取回旧脚本用 `git show 9e7a4fa^:scripts/xxx.py`。
+> 同批删掉的还有 `scripts/audit_scorecard.py`、`_verify_v7_locks.py` 等核验套件。
+> 另外：**图谱规模 7033 实体 / 27110 边 / 3695 块是 12-21 前的旧值**（现 22,855 / 59,272 / 5,280）。
 
 ---
 

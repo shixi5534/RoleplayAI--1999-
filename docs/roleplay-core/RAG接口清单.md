@@ -420,6 +420,10 @@ print('stored :', ingest_file(kb, p, namespace=ns, character_id='wu_ming_zhe', c
 
 实测结果：`10 块 → 21 块`，命名空间 `461 → 472`，回归 `40/42`。
 
+> ⚠️ **2026-12-22 清备注**：`scripts/verify_rag.py` 与 `scripts/ingest_lore.py` 已在 12-22 的
+> 脚本清理里删除（`git show 9e7a4fa --stat`）。要复跑：`git show 9e7a4fa^:scripts/verify_rag.py > scripts/verify_rag.py`
+> （同理取回 `ingest_lore.py`）。本节的命令与读数保留为**当时**的记录。
+
 ### 构建脚本对照
 
 | 目标 | 命令 |
@@ -429,7 +433,7 @@ print('stored :', ingest_file(kb, p, namespace=ns, character_id='wu_ming_zhe', c
 | 剧情图谱 | `python scripts/build_plot_graph.py --character wu_ming_zhe --build-graph` |
 | 剧情语义索引 | `python scripts/build_plot_index.py --character wu_ming_zhe` |
 | compendium 图谱 | `python -m compendium_rag.cli build` / `rebuild` |
-| 全库导入 | `python scripts/ingest_lore.py --character wu_ming_zhe --dir data/lore/wu_ming_zhe` |
+| 全库导入 | ~~`python scripts/ingest_lore.py …`~~ **12-22 已删**（取回见上注） |
 
 ### 健康检查清单
 
@@ -438,7 +442,7 @@ curl http://127.0.0.1:8000/api/knowledge/stats          # 各命名空间条数
 curl http://127.0.0.1:8000/api/knowledge/channels       # 五条通道 enabled/available
 curl "http://127.0.0.1:8000/api/knowledge/graph/stats?character_id=wu_ming_zhe"
 curl "http://127.0.0.1:8000/api/knowledge/search?q=十四行诗&ns=lore_wu_ming_zhe&top_k=2"
-.\.venv\Scripts\python.exe scripts\verify_rag.py --skip-e2e   # 40/42 基线
+.\.venv\Scripts\python.exe scripts\verify_rag.py --skip-e2e   # 40/42 基线（脚本 12-22 已删，见上注）
 ```
 
 ---
@@ -450,7 +454,7 @@ curl "http://127.0.0.1:8000/api/knowledge/search?q=十四行诗&ns=lore_wu_ming_
 | G-1 | **compendium 无 HTTP 端点** | 14 条知识路由里没有 cmprag。面板看不到剧本原文通道的检索质量，只能用 CLI | `api/knowledge.py` 全文无 `compendium` |
 | G-2 | **`/channels` 前端注释已过期** | `kb-api.js` 头部仍写"后端尚未实现/12 条路由"，实际已实现且是 **14 条**。注释会误导后续维护 | `frontend/js/domains/knowledge/kb-api.js:15`、`kb-panel.js:222` |
 | G-3 | **`doc_id="legacy"` 混装** | `lore_wu_ming_zhe` 有 **118 块**无 doc_id，无法按文档精确删除 | `api/knowledge.py:473` |
-| G-4 | **`RETRIEVAL_CASES` 里"你的母亲叫什么"必失败** | 该查询 top3 被 `朔日手记` 3 块 B 站转写抢占（0.987–1.0），正确答案（`对话场景示例>场景二`，0.964）排第 4。**与本次 md 扩充无关**（A/B 已证改动前后都失败） | `scripts/verify_rag.py:44` |
+| G-4 | **`RETRIEVAL_CASES` 里"你的母亲叫什么"必失败** | 该查询 top3 被 `朔日手记` 3 块 B 站转写抢占（0.987–1.0），正确答案（`对话场景示例>场景二`，0.964）排第 4。**与本次 md 扩充无关**（A/B 已证改动前后都失败） | `scripts/verify_rag.py:44`（**脚本 12-22 已删**） |
 | G-5 | **检索追踪未接线** | `retrieval_trace.py` 完整实现（三层漏斗 + `logs/rag/trace-YYYYMMDD.jsonl`），但 `logs/rag/` 目录不存在，无人调用 `append_jsonl` | `core/knowledge/retrieval_trace.py` |
 | G-6 | **`embed_dim=768` vs 实际 1024** | 每次启动全量重嵌，日志措辞把"身份相同"与"维度不同"混在一句里 | `core/settings/RetrievalSettings.embed_dim` |
 | G-7 | **`enable_url_ingest=False` + 空 host 白名单** | `/web-ingest` 与 `ingest(type=url)` 当前全部不可用。是配置决定，非缺陷，但容易被当成"接口坏了" | `api/knowledge.py:95,145` |
@@ -472,11 +476,15 @@ curl "http://127.0.0.1:8000/api/knowledge/search?q=十四行诗&ns=lore_wu_ming_
 | **提示词装配** | `core/persona_prompt.py`（四个 `build_*_context` + `resolve_knowledge_namespaces`） |
 | **编排器** | `core/orchestrator.py:450 _gather_context`（注册表路径 / 遗留路径双轨） |
 | **前端** | `frontend/js/domains/knowledge/kb-api.js`（端点封装）· `kb-panel.js` / `kb-render.js`（面板） |
-| **CLI** | `scripts/ingest_lore.py` · `verify_rag.py` · `build_graph.py` · `build_plot_graph.py` · `build_plot_index.py` · `src/compendium_rag/cli.py` |
+| **CLI** | `scripts/build_graph.py` · `build_plot_graph.py` · `build_plot_index.py` · `src/compendium_rag/cli.py` · `scripts/eval_plot_rag.py`（`ingest_lore.py` / `verify_rag.py` 12-22 已删） |
 
 ---
 
 ## 附：数据资产实测规模
+
+> **2026-12-22 复核**（下表除 compendium 两行外仍是 11-27 的读数）：compendium 语料 **5,280 块**、
+> compendium 图谱 **22,855 实体 / 59,272 边**（12-21 增量重建；旧值 3695 / 7033 / 27110 已作废）。
+> `events:wu_ming_zhe.json` 现有 **14 块**（原 6）；`channels.json` **已存在**（`lore_vector`+`lore_graph`+`compendium` 启用）。
 
 | 资产 | 文件 | 规模 |
 |---|---|---|

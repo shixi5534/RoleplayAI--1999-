@@ -1,8 +1,22 @@
 # 分支说明（Git 分支职责与状态）
 
-> 更新：2026-12-01
+> 更新：2026-12-22
 > 为什么有这个文件：`git branch.description` 只在**本地** config 里，`git push` 不会带走。
 > 换机器/换人 clone 时看不到"哪个分支能开发、哪个只读"，所以在这里留一份权威说明。
+
+---
+
+## 当前远端状态（2026-12-22 复核）
+
+| 分支 | 远端 SHA | 说明 |
+|---|---|---|
+| **`refactor/baseline`** | `ca67f37` | **主线，已推**（`dd77190 → ca67f37`，11 个 commit；此前「本地领先 143」已作废） |
+| `origin/main` | `d1de5b8` | 初始骨架，1 个 commit |
+| `origin/plotrag/M0` | `102b1da` | 旧发布线，冻结 |
+| `refactor/baseline-snapshot` / `refactor/frontend-layout` | `daa2ff4` / `f52044c` | 只读参考 |
+
+**标签**：`pre-push-20261222` = 推送前 `e3e26db`（回滚锚，`git reset --hard pre-push-20261222`）；
+`rag-rrf-lex-20261222` = `ca67f37`（本轮检索层口径）。
 
 ---
 

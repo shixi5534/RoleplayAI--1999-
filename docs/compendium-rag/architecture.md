@@ -250,7 +250,7 @@ def resolve_pool_top_n(top_k: int, pool_top_n: int | None = None) -> int:   # :6
 - 配置：`Settings.retrieval_pool_top_n`（`CMPRAG_RETRIEVAL_POOL_TOP_N`，默认 `None`）；
   CLI `--pool-top-n`。
 
-**迁移**：唯一**硬依赖**池宽的脚本是 `scripts/compendium_rag_p8_roleiso_shadow.py`
+**迁移**：唯一**硬依赖**池宽的脚本是 `scripts/compendium_rag_p8_roleiso_shadow.py`（**12-22 已删**）
 （其 docstring 明示「必须逐字复刻原 harness，否则读数不可比」），已改为显式
 `pool_top_n=`；其余诊断脚本改用 `want_pool=True` / `evidence_pool`。
 脚本里重复出现的 `max(top_k*4,24)` 字面量统一收敛到 `default_pool_top_n`。
@@ -292,7 +292,7 @@ def vector_channel(self, qvec, top_k, min_score=None)          # :600（keyword 
 `{0.40, 0.42, 0.4247, 0.45, 0.47, 0.50}`，产出 hit@6 / MRR / 平均证据数表，
 **选 hit@6 不退化的最紧值**，写进决策记录后才允许考虑默认开启。**当前保持 `None`。**
 
-**防误伤**：`scripts/_miss_vector_reach.py:66` 用 `search(qv, 10**6)` 做全库扫描，
+**防误伤**：`scripts/_miss_vector_reach.py:66`（**12-22 已删**）用 `search(qv, 10**6)` 做全库扫描，
 必须显式 `min_score=None`（已加注释）。
 
 **验收**：`test_vector_min_score_filters`、`test_zero_cosine_block_excluded`、
@@ -436,8 +436,8 @@ if dangling:
    **已修。**
 
 > 注：历史评测脚本（`scripts/_r5_scene_channel_scan.py`、`_rank_collect.py`、
-> `_rank_rerank_lab.py`、`_replay_symbol_channel.py`）里仍有 `e.ppr` / `"ppr"`，
-> 那是**读旧工件键的兼容层**，不应改。`scripts/compendium_rag_p3_identity_ab.py`
+> `_rank_rerank_lab.py`、`_replay_symbol_channel.py`，**均已于 12-22 删除**）里仍有 `e.ppr` / `"ppr"`，
+> 那是**读旧工件键的兼容层**，不应改。`scripts/compendium_rag_p3_identity_ab.py`（**12-22 已删**）
 > 正是当年做这个改名的 A/B 脚本。
 
 ---
@@ -468,25 +468,27 @@ if dangling:
 
 ## 6. 数据工件
 
-`data/compendium_rag/`（2026-10-21 实测）：
+`data/compendium_rag/`（**2026-12-22 实测** —— 12-21 增量重建后）：
 
 | 文件 | 大小 | 内容 |
 |---|---|---|
-| `corpus.json` | ~20.1 MB | 结构化语料 |
-| `chunks.json` | ~11.0 MB | 3695 个检索块 |
-| `graph.json` | ~11.6 MB | 7033 实体 / 27110 边，指纹 `14daf1bbfa407388`，normalizer `n2` |
-| `chunk_index.npz` | ~14.1 MB | 块向量（bge-m3 1024 维） |
-| `entity_index.npz` | ~26.9 MB | 实体名向量 |
-| `cache/` | — | 抽取缓存（RAW 输出，3695/3695 覆盖） |
+| `corpus.json` | ~29.2 MB | 结构化语料（221 章） |
+| `chunks.json` | ~15.9 MB | **5,280** 个检索块（12-21 前为 3,695） |
+| `graph.json` | ~25.5 MB | **22,855 实体 / 59,272 边**，指纹 `1140141905505d5c`，normalizer `n2` |
+| `chunk_index.npz` | ~20.1 MB | 块向量（bge-m3 1024 维，5,280 × 1024） |
+| `entity_index.npz` | ~87.4 MB | 实体名向量（22,855 行） |
+| `cache/` | — | 抽取缓存（RAW 输出；旧 3,695 块 + 新 1,538 块均覆盖） |
 | `reports/` | — | 评测与诊断产物 |
 
-> **`graph.json` 是 2026-10-12 落盘的快照**。用当前代码重建会得到 26853 条边
-> （不是 27110）——差异来自归一化/合并规则的代码演进。任何「图有没有变」的判断
+> **历史口径（2026-10-12 冻结的图）**：7,033 实体 / 27,110 边 / 3,695 块 / 指纹 `14daf1bbfa407388`。
+> 12-21 增量并入 1,538 块新剧情后变成上表的数。**任何「图有没有变」的判断**
 > 都必须先比对 `fingerprint` + `normalizer`，不能只看文件在不在。
+> 旧值还散在本文件 §2.2/§4/§7 的历史论证里 —— 那些是**当时**的实测，不逐条改（改了会毁证据链）。
 >
 > ⚠️ **且不要用 `rebuild_from_cache` 覆盖它**：`graph.json` 里含有**只存在于图上、
 > 不在 cache 里**的人工别名/规范名裁决，重建会把它们整体回退（实测：卡卡尼亚焊组
 > 118→204 块、4 个规范名回退）。详见 §4「关于重建 `graph.json`」的 2026-10-22 补测。
+> 12-21 的增量并入是**合并**（旧图原样保留 + 新图并入），不是 rebuild。
 
 ---
 
@@ -519,6 +521,10 @@ $env:PYTHONDONTWRITEBYTECODE='1'
    `data/compendium_rag/reports/four_gaps_change_report_2026-10-21.{md,json}`。
 
 ### 7.1 同日对照
+
+> ⚠️ **本节读数是 2026-10-21 的当时对照**（当时的库：chunks 3695 / entities 7033 / edges 27110）。
+> 12-21 增量重建后已是 5,280 块 / 22,855 / 59,272 —— 这里的数字**不要拿来对现在的账**，
+> 只作「四缺口修复当日零回归」的历史凭证。「现在多少」看 §6 与 `CHRONICLE.md` 2026-12-22 条。
 
 同一库（chunks 3695 / entities 7033 / edges 27110）、同题集、同 harness、`top_k=6`，
 **只换 `src` 树**：HEAD（`git show HEAD:src/…` → `scratch_r12/headsrc/src`）vs 本版。

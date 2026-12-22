@@ -137,8 +137,8 @@ flowchart TB
 | 桌面端 | Electron 主进程 | `desktop/src/main/*.js` | 窗口管理、后端拉起 / 探活、配置 patch 白名单、OCR（截图与文本仅内存流转，不落盘不上传）、拖拽动量 / 回弹物理、空闲自主漫步、回环控制服务（`ping` / `launch` / `talk`）、主进程帧循环垫片 | `index.js` / `windows.js` / `ocr.js` / `physics.js` / `behavior.js` / `control-server.js` |
 | 数据 | 角色 / 知识 / 会话 / 语音 | `data/` + `src/data/` + `src/roleplay/assets/` + `frontend/assets/voice/` | 角色卡 JSON、知识库文件、会话记录、Live2D / Spine / 原声切片（manifest，中英双配音 + 双语字幕）资产 | — |
 | 脚本 | 语音切片生产 | `scripts/voice_pipeline/` | 官方语音视频听录（faster-whisper）→ 文本校正 → 按时序切分中英双配音 → 生成 manifest | `transcribe_whole` / `cut_voice_clips` |
-| 脚本 | 知识库入库 | `scripts/ingest_lore.py` · `bilibili_lore_ingest.py` · `build_spoken_lore.py` · `refresh_voice_lore.py` | 目录 / 文件 / URL / SQLite 入库；B 站视频文案逐视频串行一条龙（下载→转写→清洗→入库）；lore 第一人称口语化改写与幂等刷新 | — |
-| 脚本 | 评测 / 验证 | `scripts/eval_rag_standard.py` · `eval_roleplay_quality.py` · `verify_*.py/js` · `migrate_rag_kb.py` · `switch_model.py` | RAG 标准评测、角色扮演质量评测、LLM / 语音链路 E2E 验证、向量库迁移与模型切换 | — |
+| 脚本 | 知识库入库 | `scripts/build_graph.py` · `build_plot_graph.py` · `build_plot_index.py` · `compendium_rag.cli` | 目录 / 文件 / URL / SQLite 入库（`ingest_lore.py` 等 `ingest_*`/`bilibili_lore_ingest.py`/`build_spoken_lore.py`/`refresh_voice_lore.py` **已于 12-22 清理删除**，取回：`git show 9e7a4fa^:scripts/<name>`）；B 站视频文案逐视频串行一条龙（下载→转写→清洗→入库）；lore 第一人称口语化改写与幂等刷新 | — |
+| 脚本 | 评测 / 验证 | `scripts/eval_plot_rag.py` · `eval_roleplay_quality.py` · `eval_compendium_vector_channel.py` · `verify_llm_*.js` · `verify_wiki_canonical.py` · `bench_turn.py` | RAG 评测（plot / compendium 339 条）、角色扮演质量评测、LLM / 语音链路 E2E 验证（`eval_rag_standard.py`/`migrate_rag_kb.py`/`switch_model.py` 12-22 已删） | — |
 | 测试 | 自动化测试 | `tests/` | 单元 / 集成 / QA 回归，镜像 `src/roleplay` | — |
 
 ## 4. 关键决策与依据

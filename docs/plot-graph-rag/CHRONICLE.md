@@ -6,6 +6,11 @@
 >
 > 原文未丢失：删除前快照在 git 标签 `backup-pre-testdocs-cleanup`，
 > 且每条下方记录了来源路径与 SHA-16，可用 `git show <tag>:<path>` 找回。
+>
+> ⚠️ **2026-12-22 备注**：本文件里提到的 `scripts/xxx.py`（`acceptance_plot_graph.py`、`diag_seed_quality.py`、
+> `ab_cross_encoder.py`、`build_evidence_overrides.py`、`triage_plot_rag.py`、`report_p0_acceptance.py` …）
+> 多数已在 12-22 脚本清理中删除 —— 正文不改（历史记录），取回用 `git show 9e7a4fa^:scripts/xxx.py`。
+> 仍在的：`eval_plot_rag.py`、`plot_timeline.py`、`verify_wiki_canonical.py`、`huiji_alias_apply.py`。
 
 ---
 
