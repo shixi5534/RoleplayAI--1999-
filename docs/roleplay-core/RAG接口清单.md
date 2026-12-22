@@ -6,7 +6,7 @@
 > **适用范围**：`src/roleplay/`（主应用）三套 RAG + `src/compendium_rag/`（独立库）
 >
 > ⚠️ 本文只描述**接口契约**。指标口径与调参理由见 [`../compendium-rag/CHRONICLE.md`](../compendium-rag/CHRONICLE.md)、
-> [`../roleplay-core/architecture/RAG_SYSTEM_DESIGN.md`](../roleplay-core/architecture/RAG_SYSTEM_DESIGN.md)。
+> [`architecture/ARCHITECTURE.md`](architecture/ARCHITECTURE.md)。（原 `RAG_SYSTEM_DESIGN.md` 已于 2026-12-17 归档至 `backups/docs-20261217-pre-compress/`）
 
 ---
 
@@ -349,6 +349,15 @@ enable_url_ingest   = False      # ⚠️ kill-switch，当前关闭
 ingest_allowed_roots = ./data/knowledge
 allowed_ingest_hosts = ''        # ⚠️ 空 = 拒绝一切 URL 导入
 ```
+
+> ⚠️ **2026-12-21/22 之后本机 `.env` 的生效值已不同于上表**（代码**默认值**没变，上表是默认值快照）：
+> `ROLEPLAY_COMPENDIUM_CONTEXT_MAX_CHARS=3600`、`ROLEPLAY_GRAPH_CONTEXT_MAX_CHARS=2200`；
+> compendium 适配层另开了 `CMPRAG_ADAPTER_VECTOR_ENABLED=true`、`CMPRAG_VECTOR_TOP=30`、
+> `CMPRAG_ADAPTER_VECTOR_WEIGHT=3.0`、`CMPRAG_ADAPTER_LEX_WEIGHT=4.0`、`CMPRAG_ADAPTER_RRF_K=1`
+> （**适配层专用**旋钮，与 `compendium_rag` 自己的 `CMPRAG_LEX_WEIGHT` / `CMPRAG_RRF_K` 分开，
+> 不动 `KnowledgeBase.retrieve` 的评测冻结口径）。339 条 hit@3 43 → 303。
+> 依据：`docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md`、
+> `…/RAG数学审查_向量通道上线_20261221.md`、`…/RAG数学审查_lex通道与grade证伪_20261222.md`。
 
 ### 一个已知的口径不一致（不是 bug，但要知道）
 

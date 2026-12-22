@@ -1,132 +1,128 @@
-# docs/ 索引
+# docs/ 索引（2026-12-17 清理后）
 
 > **给 AI / 新会话的第一份读物。** 全仓文档止于本索引 + 各子系统目录，根目录不放文档。
-> 2026-10-21 整理：历史过程档（审计 / 实验 / 验收 / 阶段总结）已全部蒸馏进各子系统 `CHRONICLE.md`，
-> 原文可 `git show <tag>:<path>` 找回，快照标签 `backup-pre-testdocs-cleanup`（2026-09-29）、
-> `backup-pre-docsclean-20261021`（2026-10-21）。
 >
-> **规模**：50 份 / 1.18 MB / ≈33.6 万 tokens。**前 10 份就占掉一半**（见下表「token」列）——
-> 别整目录 `cat`，按需取。
+> **本次清理（2026-12-17）**：`docs/` 从 **80 份 / 3.7 MB** 压到 **26 份 / 0.61 MB**（删 56 份；净减 54 份，因新增 `CLEANUP` 与 `frontend/09` 两篇；0 份被改写）。清理之后又补了 `frontend/10-细节打磨_20261217.md`；2026-12-19 再补 `frontend/11-前端审查报告_20261219.md`（V3 审查报告 + 分级优化方案）；2026-12-21/22 再补 `refactor-2026/` 三篇（RAG结构与注入逻辑审查、RAG数学审查_向量通道上线、RAG数学审查_lex通道与grade证伪），**现为 31 份 / 0.64 MB**。
+> 全部被删原文整树备份在 `backups/docs-20261217-pre-compress/`，带 SHA-16 清单（`_inventory_20261217.tsv`）——
+> 每份「为什么删、原来讲什么、真要找回上哪找」逐条写在 **[`CLEANUP_20261217.md`](CLEANUP_20261217.md)**。
+> 删之前已 `git grep` 过：以下 30 份里**没有任何一份**被 `src/` `tests/` `scripts/` 运行期读取（原索引里那些「被脚本读正文」的文档全部属于已归档的历史评测线，所属脚本本次清理前已不在工作区）。
+>
+> **规模**：31 份 / ≈18.6 万 token（按「token」列合计）。**前 9 份就占一半**（见「token」列）——别整目录 `cat`，按需取。
 
 ## 怎么用这份索引
 
 1. **先定子系统**（三套系统同源于《重返未来：1999》，共享角色名，靠词面无法区分）。
 2. 读该目录的 `CHRONICLE.md` 尾部（最近 3–5 条）—— 那里是「现在处于什么状态」。
 3. 只有要改代码/改口径时，才打开权威文档（表格里标 ⭐ 的那几份）。
-4. 查「某个数字为什么是这个值」→ `src/roleplay/config.py` 注释 + 对应 `CHRONICLE.md`。
+4. 查「某个数字为什么是这个值」→ `src/roleplay/config.py` 注释 + 对应 `CHRONICLE.md`；查已删文档的旧数字 → `docs/CLEANUP_20261217.md` 的「一句话摘要」列。
 
 ## 子系统判别指纹
 
 | 子系统 | 代码 / 产物 | 判别指纹（用这些区分，别用角色名） | 目录 |
 |---|---|---|---|
-| **compendium-rag**（正典图谱，**当前主线**） | `src/compendium_rag/`、`data/compendium_rag/` | 图 7033 实体 / 27110 边、块 3695、盲测 206、CBI / hit@6 | [`compendium-rag/`](compendium-rag/) |
-| **plot-graph-rag**（剧情图谱，前身/并行） | `src/roleplay/core/knowledge/plot_*.py` | 图 10406/7582、块 9021、inject_pass / strict_pass、灰机 wiki | [`plot-graph-rag/`](plot-graph-rag/) |
+| **compendium-rag**（正典图谱，**当前主线**） | `src/compendium_rag/`、`data/compendium_rag/` | 图 7033 实体 / 27110 边、CBI / hit@6 | [`compendium-rag/`](compendium-rag/) |
+| **plot-graph-rag**（剧情图谱，前身/并行） | `src/roleplay/core/knowledge/plot_*.py` | 图 10406/7582、inject_pass / strict_pass、灰机 wiki | [`plot-graph-rag/`](plot-graph-rag/) |
 | **roleplay-core**（主应用架构 / lore 向量层 / 画像 / 提示词） | `src/roleplay/`、`data/knowledge/lore_*.json` | `lore_wu_ming_zhe`、VectorStore、`persona_prompt` | [`roleplay-core/`](roleplay-core/) |
 | **voice-desktop**（语音与桌宠） | `src/roleplay/core/voice/`、`frontend/js/pet-*.js`、`desktop/` | Live2D、TTS、pet-v0.3、口型 | [`voice-desktop/`](voice-desktop/) |
-| **qq**（QQ 通道） | `src/roleplay/channels/` | OneBot v11 / NapCat / silk | [`qq/`](qq/) |
-| **frontend**（前端改进计划线） | `frontend/` | `index.html`、开屏、多页、RAG 日志 ADR D01–D23 | [`frontend/`](frontend/) |
+| **qq**（QQ 通道） | `src/roleplay/channels/` | OneBot v11 / NapCat | [`qq/`](qq/) |
+| **frontend**（现行默认前端 `frontend-v3/`） | `frontend-v3/` | Lunaria · 夜航手记、theme-1999、造型衣橱 | [`frontend/`](frontend/) |
 
-> ⚠️ **这两条线不可混用指标**：compendium-rag 与 plot-graph-rag 是不同系统、不同题集、不同口径。
+> ⚠️ **compendium-rag 与 plot-graph-rag 不可混用指标**：不同系统、不同题集、不同口径。
 > 历史上外部审查用 plot 层短板解释 compendium 层指标，直接导致方向误判。
 
-## 全部 50 份，按子系统
+## 全部 31 份
 
-### compendium-rag/（13 份）
-
-| 文件 | 性质 | token |
-|---|---|---|
-| [`CHRONICLE.md`](compendium-rag/CHRONICLE.md) | **历史编年史 48 条**。每个阶段结论的唯一去处，先读 | 15.5K |
-| [`P9_CBI报告.md`](compendium-rag/P9_CBI报告.md) | ⭐ CBI 评测权威报告。**被 `scripts/cbi_acceptance_audit.py:410` 读正文**（查 `0.84` 与 rate 字符串），改它会让 `X:基线实测` 判 FAIL | 42K |
-| [`P10修复计划_CBI收口.md`](compendium-rag/P10修复计划_CBI收口.md) | ⭐ 「有条件发布」附带的强制修复计划。**`scripts/cbi_r11_matrix_check.py:35` 读全文** | 17.5K |
-| [`优化计划_v9_2026-10-08.md`](compendium-rag/优化计划_v9_2026-10-08.md) | ⭐ v9 计划权威（P0–P7）；D1–D3 用户裁决在此。5 个 `compendium_rag_p*.py` 按行号引用 | 14.7K |
-| [`architecture.md`](compendium-rag/architecture.md) | 系统架构与实测数据（§4 决策） | 8.4K |
-| [`entity_disambiguation_rules.md`](compendium-rag/entity_disambiguation_rules.md) | ⭐ 实体消歧规则。`acceptance_audit.json` 断言其 size=22996 与 SHA-16 | 6.7K |
-| [`检索四缺口修复计划_v10_2026-10-21.md`](compendium-rag/检索四缺口修复计划_v10_2026-10-21.md) | **已定稿、未实施**。四缺口 G1–G4（top_k 契约 / 向量阈值 / …） | 4.1K |
-| [`research/四缺口外部设计对照_2026-10-21.md`](compendium-rag/research/四缺口外部设计对照_2026-10-21.md) | G1–G4 的同类框架做法与选型理由 | 3.5K |
-| [`判分尺子_CBI统一rubric_v2.md`](compendium-rag/判分尺子_CBI统一rubric_v2.md) | ⭐ 现行判分尺子 v2（`cbi_rules_doc_facts.py:72` 断言两份都在库） | 1.4K |
-| [`判分尺子_CBI统一rubric.md`](compendium-rag/判分尺子_CBI统一rubric.md) | 尺子 v1（仅作对照，勿删） | 0.9K |
-| [`P10口径裁决_N_retrieval能力读数.md`](compendium-rag/P10口径裁决_N_retrieval能力读数.md) | ⭐ 路径被 `cbi_calculator.py:764` 与多份 report JSON 写死 | 2.1K |
-| [`baseline/BASELINE_v7_20260928.md`](compendium-rag/baseline/BASELINE_v7_20260928.md) | v7 冻结基线（v4/v6 已并入 CHRONICLE） | 1.8K |
-| [`handover/交接_20261010_v9优化_P8收口_下一步P9.md`](compendium-rag/handover/交接_20261010_v9优化_P8收口_下一步P9.md) | **现行交接**：锁死决策 D1–D5、图版本链与指纹、r11 记分卡读数、操作手册（本机踩过的坑）、P9 七项待办 | 9.9K |
-
-### plot-graph-rag/（10 份）
+### 根（4 份：README / CLEANUP / BRANCHES / 通用施工计划书）
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`CHRONICLE.md`](plot-graph-rag/CHRONICLE.md) | **历史编年史 62 条**（含 summary/ 阶段计划与审计） | 12.9K |
-| [`corpus/剧情术语对照词表.md`](plot-graph-rag/corpus/剧情术语对照词表.md) | ⭐ 中英名对照，**唯一被脚本当数据读的文档** | 4.8K |
-| [`corpus/剧情时间轴与人物去向图.md`](plot-graph-rag/corpus/剧情时间轴与人物去向图.md) | 人物去向 | 5.7K |
-| [`corpus/剧情时间轴与GraphRAG联动.md`](plot-graph-rag/corpus/剧情时间轴与GraphRAG联动.md) | 时间轴 ↔ 图谱联动 | 5.2K |
-| [`corpus/剧情清洗注意事项.md`](plot-graph-rag/corpus/剧情清洗注意事项.md) | ⭐ 改 `plot_cache/`、`plot_graph_*.json` 前必读的格式约束 F1–Fn | 3.7K |
-| [`corpus/剧情文件清洗清单.md`](plot-graph-rag/corpus/剧情文件清洗清单.md) | 问题类型编码 T1–T8 + 待清洗清单 | 3.3K |
-| [`corpus/剧情别名与抽取裁决记录.md`](plot-graph-rag/corpus/剧情别名与抽取裁决记录.md) | 别名裁决留痕 | 2.0K |
-| [`graph-governance/wiki-r1999-relation-reference-20260909.md`](plot-graph-rag/graph-governance/wiki-r1999-relation-reference-20260909.md) | ⭐ 灰机 wiki 关系权威设定，3 个脚本声明为数据来源 | 11.7K |
-| [`acceptance/剧情图谱验收标准.md`](plot-graph-rag/acceptance/剧情图谱验收标准.md) | ⭐ 验收标准（`acceptance_plot_graph.py` 引用） | 1.4K |
-| [`plan/README.md`](plot-graph-rag/plan/README.md) | 检索优化总计划。⚠️ 同目录文档**一律待办、不执行**（除用户明确指定） | 2.0K |
+| [`README.md`](README.md) | 本文，索引 | 3.4K |
+| [`CLEANUP_20261217.md`](CLEANUP_20261217.md) | **2026-12-17 文档清理台账**：删了哪 56 份、每份一句话摘要 + 归档位置 + SHA-16、保留判据、恢复方法 | 3.8K |
+| [`BRANCHES.md`](BRANCHES.md) | Git 分支职责与状态（主开发分支 `refactor/baseline`） | 0.7K |
+| [`图RAG-通用施工计划书_v1_2026-10-25.md`](图RAG-通用施工计划书_v1_2026-10-25.md) | 可直接照做的通用图 RAG 施工单（L0–L7 + 验收门）；**与本仓代码无绑定，未开工** | 12.5K |
 
-### roleplay-core/（10 份）
+### compendium-rag/（4 份）
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`CHRONICLE.md`](roleplay-core/CHRONICLE.md) | 历史编年史 10 条（含 RAG 审查、提示词优化、用户画像） | 3.4K |
-| [`RAG接口清单.md`](roleplay-core/RAG接口清单.md) | ⭐ **RAG 全部接口实测清单**：14 条 HTTP 端点 + 5 条通道契约 + Python API + 配置生效值 + 7 条已知缺口 | 9.6K |
-| [`architecture/ARCHITECTURE.md`](roleplay-core/architecture/ARCHITECTURE.md) | ⭐ **看整体架构从这里进** | 6.3K |
-| [`architecture/GRAPHRAG加强计划书.md`](roleplay-core/architecture/GRAPHRAG加强计划书.md) | ⭐ 详细实施版（模块/接口/算法规格/WBS），与 `graph_extract.py`、`graph_search.py` 呼应 | 11.8K |
-| [`architecture/GRAPHRAG_ENHANCEMENT_PLAN.md`](roleplay-core/architecture/GRAPHRAG_ENHANCEMENT_PLAN.md) | 摘要版 + 落地状态（P0/P1 已接入，P2–P4 未开始） | 5.4K |
-| [`architecture/RAG_SYSTEM_DESIGN.md`](roleplay-core/architecture/RAG_SYSTEM_DESIGN.md) | RAG 体系设计 | 4.8K |
-| [`architecture/class-diagram.mermaid`](roleplay-core/architecture/class-diagram.mermaid) / [`sequence-diagram.mermaid`](roleplay-core/architecture/sequence-diagram.mermaid) | 架构图 | 0.4K / 0.4K |
-| [`profile/profile-class-diagram.mermaid`](roleplay-core/profile/profile-class-diagram.mermaid) / [`profile-sequence-diagram.mermaid`](roleplay-core/profile/profile-sequence-diagram.mermaid) | 画像图（设计正文已并入 CHRONICLE） | 0.8K / 0.5K |
+| [`CHRONICLE.md`](compendium-rag/CHRONICLE.md) | **历史编年史**（107 份过程档合并而来）。每个阶段结论的唯一去处，先读 | 14K |
+| [`architecture.md`](compendium-rag/architecture.md) | ⭐ 现行架构权威（全模块职责、检索通路、§4 四缺口已修记录） | 8.5K |
+| [`计划书_增量补充新剧情_20261214.md`](compendium-rag/计划书_增量补充新剧情_20261214.md) | **在途计划**：只把上游新增 70 章抽进图谱（严禁全量重抽） | 5.3K |
+| [`计划书_compendium向量路与G2标定_20261216.md`](compendium-rag/计划书_compendium向量路与G2标定_20261216.md) | **待拍板方案**：生产通路补向量路 + G2 `vector_min_score` 标定 | 7.0K |
 
-### voice-desktop/（4 份）
+> 状态快照（2026-12-17）：四缺口 G1–G4 **已于 2026-10-22（`d5fe570`）修复**，仅 G2 阈值保持 None；
+> 原 v9/P9/P10/handover/baseline/尺子/消歧表等 11 份**已完成使命**，已归档 —— 见 `CLEANUP_20261217.md` §2。
+
+### plot-graph-rag/（2 份）
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`CHRONICLE.md`](voice-desktop/CHRONICLE.md) | 历史编年史 7 条 | 5.6K |
-| [`voice/调研-点击触发语音交互规范.md`](voice-desktop/voice/调研-点击触发语音交互规范.md) | ⭐ **语音交互参数的推导链**。`pet-voice.js:8`/`:48` 注释直接指向它；**代码尚未实现的三条**（GRACE 分层保护期、洗牌袋去重、`aria-disabled`）只在这里有规格 | 19.8K |
-| [`voice/语音台词集使用说明.md`](voice-desktop/voice/语音台词集使用说明.md) | 台词集约定 | 2.0K |
-| [`pet-design/DESKTOP_PET_DESIGN.md`](voice-desktop/pet-design/DESKTOP_PET_DESIGN.md) | ⭐ 桌宠 v0.2 架构。**URL 契约**：`main.py:177` 挂 `/docs/DESKTOP_PET_DESIGN.md`，`desktop-pet.js:140` 打开它 —— **磁盘路径可动，URL 不可动** | 7.4K |
+| [`CHRONICLE.md`](plot-graph-rag/CHRONICLE.md) | **历史编年史 62 条**（含 summary/ 阶段计划与审计） | 11.4K |
+| [`corpus/剧情术语对照词表.md`](plot-graph-rag/corpus/剧情术语对照词表.md) | 中英名对照（**机器可读真源是 `data/lore/wu_ming_zhe/plot_glossary.json`**，本文是它的可读注释版） | 4.1K |
+
+### roleplay-core/（3 份）
+
+| 文件 | 性质 | token |
+|---|---|---|
+| [`CHRONICLE.md`](roleplay-core/CHRONICLE.md) | 历史编年史 10 条（架构 / 提示词 / 画像 / 审计） | 3.0K |
+| [`architecture/ARCHITECTURE.md`](roleplay-core/architecture/ARCHITECTURE.md) | ⭐ **看整体架构从这里进** | 5.4K |
+| [`RAG接口清单.md`](roleplay-core/RAG接口清单.md) | ⭐ RAG 全部接口实测清单：14 条 HTTP 端点 + 5 条通道契约 + 配置生效值 + 已知缺口 | 5.9K |
+
+### voice-desktop/（5 份）
+
+| 文件 | 性质 | token |
+|---|---|---|
+| [`CHRONICLE.md`](voice-desktop/CHRONICLE.md) | 历史编年史（含 v0.3 呈现层重设计、STT/TTS 8 轮、Low 完整性排障） | 5.0K |
+| [`voice/调研-点击触发语音交互规范.md`](voice-desktop/voice/调研-点击触发语音交互规范.md) | ⭐ 语音交互参数推导链；`pet-voice.js:8`/`:58` 注释指向它 | 17.4K |
+| [`voice/Audio8接入与声音中心.md`](voice-desktop/voice/Audio8接入与声音中心.md) | Audio8 TTS 接入命令与踩坑（推理服务要自己起） | 6.3K |
+| [`voice/语音台词集使用说明.md`](voice-desktop/voice/语音台词集使用说明.md) | 台词集约定 | 1.7K |
+| [`pet-design/DESKTOP_PET_DESIGN.md`](voice-desktop/pet-design/DESKTOP_PET_DESIGN.md) | ⭐ 桌宠 v0.2 架构。**URL 契约**：`main.py` 挂 `/docs/DESKTOP_PET_DESIGN.md`，`desktop-pet.js:140` 打开 —— **磁盘路径可动，URL 不可动** | 6.8K |
 
 ### qq/（2 份）
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`QQ语音回复方案.md`](qq/QQ语音回复方案.md) | OneBot v11 / NapCat 语音链路调研 + P0 已实施 / P1–P2 未做 | 5.0K |
+| [`QQ语音回复方案.md`](qq/QQ语音回复方案.md) | OneBot v11 / NapCat 语音链路（P0 已实施 / P1–P2 未做） | 4.3K |
 | [`CHRONICLE.md`](qq/CHRONICLE.md) | 历史编年史 1 条 | 0.2K |
 
-### frontend/（8 份）—— **分析完成 / 待开工**（D01：只出文档不写代码）
+### frontend/（5 份）—— 现行默认前端 `frontend-v3/` 的实作记录与审查
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`README.md`](frontend/README.md) | ⭐ **总纲**：四条需求定稿、23 条 ADR（D01–D23）、P0–P7 阶段表、P0.5 五个既存 bug。**取代 `frontend-rebuild-plan.md` 的阶段划分，但不取代其技术决策与缺陷清单** | 3.9K |
-| [`01-开屏动画.md`](frontend/01-开屏动画.md) | 官网开屏实测、时间轴、接线点 | 4.5K |
-| [`02-舞台与浮现.md`](frontend/02-舞台与浮现.md) | 布局测绘、动作包络、浮窗卡片、鳞粉与丁达尔 | 8.6K |
-| [`03-多页与极简.md`](frontend/03-多页与极简.md) | 39 个控件逐个处置、3 页结构、7 个 tab | 4.5K |
-| [`04-RAG日志.md`](frontend/04-RAG日志.md) | trace schema v2、组合式块编号、三层漏斗、压缩归档 | 7.8K |
-| [`05-3D与Blender路线.md`](frontend/05-3D与Blender路线.md) | **只记不做**：四条 3D 路径与决策门槛 | 1.8K |
-| [`06-背景3D建模提示词.md`](frontend/06-背景3D建模提示词.md) | 可交给新会话的**自包含施工单**（坐标、深度分带、色彩纪律、量化验收） | 6.0K |
-| [`99-实测数据索引.md`](frontend/99-实测数据索引.md) | ⭐ 上列每份里**每个数字的出处、复现命令与测量局限** | 7.8K |
+| [`11-前端审查报告_20261219.md`](frontend/11-前端审查报告_20261219.md) | ⭐ **审查报告 + 分级优化方案**：7 处 P1（流式空白归一化损坏内容、人设编辑丢稿、舞台资源泄漏、无 ErrorBoundary、源码未入库）、18 处 P2、四阶段方案；**要改 v3 代码先看这份**；执行记录在 §5 | 4.8K |
+| [`10-细节打磨_20261217.md`](frontend/10-细节打磨_20261217.md) | ⭐ **细节层**：`polish.css` —— 直角化、1px 铜下划线 tab、hover 右移、列表双竖线、四角菱形、入场 440~480ms；QA 全绿 | 3.6K |
+| [`09-多造型舞台_20261217.md`](frontend/09-多造型舞台_20261217.md) | ⭐ **多造型**：三套 Live2D 立绘 + 三只 Spine 小人；造型衣橱、动态神情/动作菜单、造型持久化与容错；qa-looks 32 项 | 3.9K |
+| [`08-官网风格改版_20261217.md`](frontend/08-官网风格改版_20261217.md) | ⭐ V3 视觉改版：1999 官网实测拆解 → `theme-1999.css` + `SceneCursor.tsx`；字体回退踩坑 | 3.1K |
+| [`07-v3体验优化_20261217.md`](frontend/07-v3体验优化_20261217.md) | ⭐ V3 体验优化：流式主线程 −89%、a11y 行为化、分包与抽屉懒加载、竞态修复 | 5.3K |
 
-### `docs/` 根（3 份）—— 前端重构计划系列，与 `frontend/` 并存不互替
+> 原 `frontend/README.md`、`01–06`、`99` 是**旧 `frontend/` 页面的重构计划**（待开工、从未实施），2026-12-17 随旧线归档。
+
+### refactor-2026/（6 份）—— 仍被引用的性能结论
 
 | 文件 | 性质 | token |
 |---|---|---|
-| [`frontend-rebuild-plan.md`](frontend-rebuild-plan.md) | 重构计划 v1，状态**待拍板**（§9 有 7 个待定决策）。基线 `1c5966f` + tag `frontend-v3-baseline` | 9.2K |
-| [`frontend-rebuild-plan-review.md`](frontend-rebuild-plan-review.md) | 对 v1 的**实测评审**（不采信计划里的数字，全部重跑）。结论：方向/结构/粒度对，3 处技术细节 + 3 个人日数错；总人日 15.5 → 18.8~27.3 | 15.0K |
-| [`canvas-layer-design.md`](canvas-layer-design.md) | 透明画布互动层整合版技术计划 v1.0（调研+PRD+架构+对抗评审+两项 spike 完成，未改代码） | 8.5K |
+| [`数学优化空间推导_2026-12-05.md`](refactor-2026/数学优化空间推导_2026-12-05.md) | 检索链路数学优化：已实施等价变换 + 否定结论 + 剩余瓶颈（p50 口径警告） | 8.8K |
+| [`极限优化与不变量证明_2026-12-10.md`](refactor-2026/极限优化与不变量证明_2026-12-10.md) | 被证明并落地的等价变换、被证伪的方向、真实瓶颈 | 7.6K |
+| [`图RAG-vs-向量RAG-实测结论_2026-11-15.md`](refactor-2026/图RAG-vs-向量RAG-实测结论_2026-11-15.md) | 339 题实测：纯图 R@3 0.445 vs 纯向量 0.752 → 「给图 RAG 补向量路」的主证据 | 1.9K |
+| [`RAG结构与注入逻辑审查_20261221.md`](refactor-2026/RAG结构与注入逻辑审查_20261221.md) | 检索完备性 + 注入层不变量审查（eff 分写回、预算改 continue、向量兜底 numpy 化） | 5.7K |
+| [`RAG数学审查_向量通道上线_20261221.md`](refactor-2026/RAG数学审查_向量通道上线_20261221.md) | 纯数学找突破口：RRF 融合分被丢弃 → 排序改融合分 + 启动向量通道；339 条 43→206 / 338 | 8K |
+| [`RAG数学审查_lex通道与grade证伪_20261222.md`](refactor-2026/RAG数学审查_lex通道与grade证伪_20261222.md) | 词面 lex 通道上线（206→303 / 89.6%）+ **grade 在场重排被证伪**（填别名 206→50，不要修） | 7K |
 
 ## 不在 `docs/` 但属于文档体系（有意保留原位）
 
 | 路径 | 原因 |
 |---|---|
 | `PROJECT_MAP.md`（仓库根） | 文件级索引：目录/源码/脚本/测试地图 + 常见任务入口速查 |
-| `data/compendium_rag/repairs_v*/**.md` | 带 **SHA-16 冻结锁**的证据链（`.gitattributes` 按路径声明），移动会打断回滚锚点 |
-| `data/docs/*.md` | 生成器输出（`gen_rag_testset_300.py` 等），非手写文档 |
-| `deliverables/qa_reports/` | QA 交付报告，入口 `00-SUMMARY.md` |
+| `frontend-v3/README.md` | 默认前端的实作说明（结构、配色、QA 脚本、验收读数） |
+| `README.md`（仓库根） | 项目总览与快速开始 |
+| `backups/docs-20261217-pre-compress/` | 本次归档的 56 份原文 + `_inventory_20261217.tsv`（尺寸/SHA-16） |
+| `data/compendium_rag/repairs_v*/**.md`、`data/compendium_rag/reports/**` | 带 **SHA-16 冻结锁**的证据链（`.gitattributes` 声明 `-text`），不是手写文档 |
+| `deliverables/qa_reports/`、`deliverables/frontend-v3/` | QA 报告与截图（`looks-report.json` 等） |
 
 ## 维护纪律
 
-- **新的一次性报告写完就蒸馏**：结论进对应 `CHRONICLE.md`（带日期、来源路径、SHA-16、要点），原文可删。
+- **新的一次性报告写完就蒸馏**：结论进对应 `CHRONICLE.md`（带日期、来源路径、SHA-16、要点），原文归档。
 - **只有仍在生效的**（基线 / 规范 / 在途计划 / 被代码读的）才留独立文件。
-- **删文档前先 `git grep --fixed-strings <文件名>`**：本仓有多处脚本真读文档正文（见上表 ⭐），
-  也有把文档路径写死进 `data/**/report*.json` 的。
-- 结构体检：`scripts/_docs_health.py`（含 `/docs/DESKTOP_PET_DESIGN.md` URL 契约守卫）。
+- **删文档前先 `git grep --fixed-strings <文件名>`**（含 `tests/` `scripts/` `src/`）；本仓历史上有多份「被脚本读正文」的文档。
+- 删除一律先整树复制到 `backups/docs-<日期>-pre-compress/` 并写 `_inventory_<日期>.tsv`，再写 `docs/CLEANUP_<日期>.md` 台账。
+- 日志类：`logs/` 可清；`backups/` 属归档，**不要随手删**。

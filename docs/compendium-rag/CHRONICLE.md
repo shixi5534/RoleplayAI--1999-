@@ -11,6 +11,24 @@
 
 ---
 
+## 2026-12-22 · compendium 生产通路：RRF 融合分排序 + 向量 / 词面通道上线（339 条 43 → 303）
+
+- 来源：`docs/refactor-2026/RAG数学审查_lex通道与grade证伪_20261222.md`（前两轮：`docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md`、`docs/refactor-2026/RAG数学审查_向量通道上线_20261221.md`）
+- SHA-16：`0e9a2f70505506b4`
+
+**要点**（**当前生产检索口径**；口径 = 本地 `data/eval_set_i/annotated.jsonl` 339 条，gold `ref` 块文本进 top3，**非官方 300 题口径**）
+
+- **累进**：43/338（12.7%）→ 68（**RRF 融合分当排序次级键**）→ 206（**+向量通道** w=3）→ **303/338（89.6%，MRR .814）**（**+词面 lex** w=4 / k=1）。
+- **根因（数学）**：`rrf_fuse` 的融合分**算完就丢**，旧排序次级键是 `channel[cid]=max(graph/mention raw)`——PPR ~1.87 / mention ~1.0 / cosine ~0.5 三种量纲不可比，多通道共识作废。改成以融合分为次级键即 +25 题。
+- **词面 lex**（`compendium_rag.retriever.lex_index`，BM25 变体，库内有但适配层从未调）：单通道 302/338 89.3%；**k 与 w_lex 置换**（k=60 要 w=64，k=1 只 w=4）；消融：去 graph 304 / 去 mention 302 / 去 vector 301 / **去 lex 228**；折半 even 150 · odd 153。
+- **grade 在场重排被证伪（计划书 Q4 的「另开任务」不要做）**：填 `entity_aliases` 让 grade 生效 → 206 → **50（14.8%）**；乘性/加性/平局键等软加权也全更差。`data/characters/wu_ming_zhe.json` 保持 `entity_aliases: null`。
+- **旋钮**（全部是**适配层专用** `CMPRAG_ADAPTER_*`，与共享 `CMPRAG_LEX_WEIGHT` / `CMPRAG_RRF_K` 分开，不动 `KnowledgeBase.retrieve` 的评估冻结口径）：`CMPRAG_ADAPTER_VECTOR_ENABLED=true` / `CMPRAG_VECTOR_TOP=30` / `CMPRAG_ADAPTER_VECTOR_WEIGHT=3.0` / `CMPRAG_ADAPTER_LEX_WEIGHT=4.0` / `CMPRAG_ADAPTER_RRF_K=1`。
+- **成本**：`lex_index` 首次访问才建（5,280 块 2.2 s）→ 已挂 `factory._warmup_compendium` 启动预热；单次 lex search 12–21 ms。端到端（真 bge-m3）：冷 3.9–5.5 s，热 **73 ms**。
+- **未做（明码标价）**：`TOPICAL_CAP=400` 仍截断 162/338 查询（放宽要全量扫描 ~20 s）、`vector_min_score` 仍 None（G2 未标定）、lex-miss 36 条里仅 ~4 条可捞（要 lex top30 绕过 topical 字面过滤 = 计划书 Q3「先不」）。
+- 评测脚本 `scripts/eval_compendium_vector_channel.py`（四变体同跑，`--qvec-cache data/_cache_qvecs_339.json`）；产物 `data/knowledge/_audit/compendium_vector_channel_339_20261221.json`、`…_lex_vector_339_20261222.json`；测试 `tests/test_compendium_vector_channel.py`（25 条）。
+- 同期另修：`text_norm` hypothesis 反例 1 行（`(?:[，、；：][ \t]*)+(\n)`）；注入层不变量（eff 分写回 / 预算改 continue / `via=graph` 独立组 / 向量兜底 numpy 化，见 12-21 那篇）。
+- 旧上下文：上一版权威文档 `../compendium-rag/计划书_compendium向量路与G2标定_20261216.md` 已被 W2 实施（其余 W1/W3/W4/W5 未做）。
+
 ## 2026-10-12 · P9 · CBI 交接文案
 
 - 来源：`docs/compendium-rag/P9_CBI交接_2026-10-12.md`

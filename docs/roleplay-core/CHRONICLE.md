@@ -9,6 +9,25 @@
 
 ---
 
+## 2026-12-21 · RAG 结构与注入逻辑审查：检索完备性 + 注入层不变量
+
+- 来源：`docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md`
+- SHA-16：`4822f8798c83b294`
+
+**要点**
+
+- **范围**：`orchestrator._gather_context` → `ChannelRegistry` → 分桶渲染 `persona_prompt`；基线 `data/compendium_rag` 2026-12-21 重建（22855 实体 / 59272 边 / 5280 块）。
+- **注入层 6 条不变量已修**：
+  - P0-1 `LongTermMemory.retrieve` / `UserProfile.retrieve` 的 `eff`（score×衰减×重要性×置信）**只用于排序、未写回 `chunk.score`** → 注入层 `_filter_chunks` 的 0.85 相对门 + `sort(score)` 把重排撤销。**修：`c.score = round(eff, 4)`**（`memory_tier.py` / `profile.py`）。
+  - P0-1b 提醒行以 score=1.0 塞进同一 `profile` 组 → 把同批画像条目全部清空。**修**：`_score_group` 给 `metadata.type=="reminder"` 独立组，`BUDGETED_SCORE_GROUPS` 加 `"reminder"`。
+  - P0-2 `lore_graph` 块（`via="graph"`，0.15–0.45）混进 vector 组（top1≈1.0）被 0.85 门误杀。**修**：`via=="graph"` → 独立组 `graph`；339 查询 lore_graph 命中块 161→175（12 条查询的丢块消失）。
+  - P0-3 `build_*_context` 遇超预算块 `break` → 后续短块全不给机会。**修**：五个 build_* 循环 `break → continue`；`BUDGETED_SCORE_GROUPS` 补 `plot_graph/plot_lexical/cmprag/graph/reminder`。
+  - P1-2 `GraphSearcher._link_vector` 对 3846×1024 逐实体纯 python `_cosine` → 506 ms/次。**修**：numpy 矩阵 + 行范数缓存（`graph_search.py`），热 4.6 ms，max diff 9.7e-17、top20 完全一致。
+  - P1-3 `_channels_task` 丢 `RetrievalResult.trace` → 打一行 INFO `知识通道 trace：…`（不改契约）。
+- **`.env` 预算**：`ROLEPLAY_COMPENDIUM_CONTEXT_MAX_CHARS` 2800→**3600**（2800 只装得下 20.7% 查询的 3 块）；`ROLEPLAY_GRAPH_CONTEXT_MAX_CHARS` 1200→**2200**。
+- **测试**：新增 `tests/test_rag_injection_fixes.py`（10 条）；全量 2392 passed。
+- ⚠️ 同批的**检索层**改动（RRF 融合分排序 / 向量通道 / lex 通道）记在 `docs/compendium-rag/CHRONICLE.md` 2026-12-22 条，不在本文件。
+
 ## 2026-08-13 · roleplay-ai 升级方案：从「写提示词」到「系统性工程」
 
 - 来源：`docs/roleplay-core/architecture/UPGRADE_PLAN.md`

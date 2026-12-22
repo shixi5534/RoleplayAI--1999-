@@ -5,7 +5,15 @@
 > **「已知缺口」** 一节（四条检索缺口的决策、实测数据与验收口径）。
 >
 > 本文的每条数字都标了出处（工件路径 / 测试名 / 命令），不写估算值。
-> 历史过程档见 `CHRONICLE.md`；优化路线见 `优化计划_v9_2026-10-08.md`。
+> 历史过程档见 `CHRONICLE.md`；优化路线原文档 `优化计划_v9_2026-10-08.md` 已于 2026-12-17 归档（`backups/docs-20261217-pre-compress/`）。
+>
+> ⚠️ **2026-12-21/22 的线上口径变化在 `docs/refactor-2026/`，不在本文件**：主应用的适配层
+> （`src/roleplay/core/knowledge/compendium_adapter.py` 的 `CompendiumSearcher`）已改为
+> **以 RRF 融合分为排序次级键**，并开了 **vector（w=3）** 与 **lex（w=4, k=1）** 两个通道
+> （旋钮是适配层专用的 `CMPRAG_ADAPTER_*`，**不动** 本库的 `CMPRAG_LEX_WEIGHT` / `CMPRAG_RRF_K`
+> 默认值——那是 `KnowledgeBase.retrieve` 的评估冻结口径）。339 条 hit@3 43 → 303；
+> 详见 `../refactor-2026/RAG数学审查_向量通道上线_20261221.md` 与
+> `../refactor-2026/RAG数学审查_lex通道与grade证伪_20261222.md`（含 **grade 在场重排被证伪**）。
 
 ---
 
@@ -104,7 +112,7 @@ src/compendium_rag/
 - `Edge`：`src / relation / dst / confidence / count / chunk_ids / evidence`；
   `Edge.key` = `(src, relation, dst)`，同三元组**合并计数**而非重复建边。
 - 别名索引 `alias_index`：名字/别名 → `eid`；合并走 `_DSU` + `canonical_pick`
-  （长名优先 / 频次优先，规则见 `entity_disambiguation_rules.md`）。
+  （长名优先 / 频次优先；规则原表 `entity_disambiguation_rules.md` 已于 2026-12-17 归档，可在 `backups/docs-20261217-pre-compress/` 查）。
 - 图头部写 `fingerprint` + `normalizer`；`safe_save_graph` 在新图为空而旧图非空时
   **拒绝写盘**（防一次失败的重建抹掉好图）。
 - 指纹输入（`pipeline.py:205`、`pipeline.py:399`）：
@@ -202,7 +210,7 @@ query
 
 > 本节是本文的重点：记录**决策 + 实测数据 + 验收口径**。
 > 四条缺口均由用户提出（原始表述见 §0 的表格），修复计划见
-> `compendium_rag_检索四缺口修复计划_v10_2026-10-21.md`，
+> 原计划 `检索四缺口修复计划_v10_2026-10-21.md`（已归档至 `backups/docs-20261217-pre-compress/`），
 > 外部同类项目对照见 `research/四缺口外部设计对照_2026-10-21.md`。
 
 | # | 缺口 | 位置 | 性质 | 状态 |
@@ -338,7 +346,7 @@ def vector_channel(self, qvec, top_k, min_score=None)          # :600（keyword 
 > - **人工裁决会被回退**（P0，属数据丢失而非指标波动）：4 个规范名 4 进 4 出
 >   （`兀尔德`/`玛尔塔`/`店主米拉`/`玩具盒` ← → `传记作家兀尔德`/`旅行队的别斯米尔`/
 >   `伦敦煤烟污染勘察与清除大使`/`暴雨小组组长乌尔里希`，与
->   `优化计划_v9_2026-10-08.md:87-90` 逐字复现）；**卡卡尼亚焊组也回归** ——
+>   原 `优化计划_v9_2026-10-08.md:87-90`（已归档）逐字复现）；**卡卡尼亚焊组也回归** ——
 >   `chunk_ids` 118 → **204**（204 正是 R1 拆分前的块数，见 `CHRONICLE.md:290`），
 >   且重建后卡卡尼亚的 aliases 多出 `兀尔德`/`德洛丝`/`别斯米尔` 系。
 > - 指标：生产配置 r11、top_k=6 下，**full 通路 hit@6 零翻转**
@@ -351,7 +359,7 @@ def vector_channel(self, qvec, top_k, min_score=None)          # :600（keyword 
 > ⇒ **重建默认不可用**；既定管线（`_union_duplicate_chunks.py` →
 > `_fix_alias_welds.py` → 就地变换 `_graph_apply_repairs.py` 提案式）必须保持。
 > 若坚持重建，前置条件是先把 cache 补齐到与 graph 一致 —— 否则即
-> `优化计划_v9_2026-10-08.md:196` 所说「把两个年代的记录搅在一起」。
+> 原 `优化计划_v9_2026-10-08.md:196`（已归档）所说「把两个年代的记录搅在一起」。
 > 完整数据见变更报告 §6.3 与 `four_gaps_change_report_2026-10-21.json` 的
 > `graph_rebuild_impact`。
 

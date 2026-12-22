@@ -33,7 +33,7 @@
 
 ## 相关文档
 
-- [`docs/refactor-2026/README.md`](refactor-2026/README.md) — 重构文档总索引与进度
-- [`docs/refactor-2026/语言选型评估_Go-Rust_2026-11-30.md`](refactor-2026/语言选型评估_Go-Rust_2026-11-30.md) — 语言选型评估 + §11 实测 + §12 P0 修复记录
-- [`docs/refactor-2026/涉及面总图_v1_2026-11-13.md`](refactor-2026/涉及面总图_v1_2026-11-13.md) — 耦合实测与地雷清单
+- [`docs/refactor-2026/数学优化空间推导_2026-12-05.md`](refactor-2026/数学优化空间推导_2026-12-05.md) — 检索链路性能优化（含否定结论）
+- [`docs/refactor-2026/极限优化与不变量证明_2026-12-10.md`](refactor-2026/极限优化与不变量证明_2026-12-10.md) — 已落地等价变换与剩余瓶颈
+- ⚠️ 2026-12-17 归档：`refactor-2026/` 其余 10 份（重构计划书、涉及面总图、语言选型评估、语音-Audio8 专项、前端模块化报告…）与 `measurements/` 全部移到 `backups/docs-20261217-pre-compress/`（原文未删，只是不再在 docs/ 里）；清单见 [`docs/CLEANUP_20261217.md`](CLEANUP_20261217.md)
 - [`PROJECT_MAP.md`](../PROJECT_MAP.md) — 项目文件索引
