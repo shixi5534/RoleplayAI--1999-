@@ -173,3 +173,44 @@ data/knowledge/_audit/*/l3_answers/_parts/
 
 # Graphify 知识图谱产物（可重建）
 graphify-out/
+
+# ── 2026-12-22 推送前防护（防大文件 / 临时产物进仓库）─────────────────
+#  1) backups/：本机备份归档（含 mp4/wav/npz，约 349 MB），属可再生物
+#     文档里说的 backups/docs-* 是历史备份池，**本地保留、不入库**。
+/backups/
+#  2) tmp_upstream/ 的二进制/大中间产物（tar、抽取原始 dump、探针输出），
+#     只留 .py（增量抽取脚本，已跟踪 10 个）。
+/tmp_upstream/*.tar
+/tmp_upstream/*.tar.gz
+/tmp_upstream/*/
+/tmp_upstream/*.json
+/tmp_upstream/*.txt
+/tmp_upstream/*.err
+/tmp_upstream/*.out
+#  3) tmp_agent_extract/：一次性 agent 抽取探针（含 14 MB json dump）
+/tmp_agent_extract/
+#  4) frontend-v4/node_modules（11631 文件，构建产物由 package.json 还原）
+/frontend-v4/node_modules/
+/frontend-v4/dist/
+#  5) 前端 QA 截图/报告产物（可重跑生成）
+/deliverables/frontend-v3/
+/deliverables/frontend-v4/
+/frontend-v3/deliverables/
+/frontend-v3/.tmp-eslint-report.json
+#  6) 别的 agent 的会话计划文件
+/.zcode/
+#  7) 一次性探针
+/_feature_probe.json
+
+# ── 个人数据与运行态（2026-12-22 隐私防护）─────────────────────────────
+#  用户画像（data/knowledge/profile.json）：**用户本人真实事实** + 向量，
+#  由对话提取、每台机器各不相同 ⇒ 属本机私有数据，任何情况都不入库。
+#  （与 data/voice/ 同一类：有用户声纹/偏好/家庭信息）
+data/knowledge/profile.json
+#  通道启停运行态（set_enabled 落盘；每台机器自己勾，写死会覆盖别人配置）
+data/knowledge/channels.json
+#  角色档案的本地 .bak（同目录原文件已入库）
+data/lore/**/*.bak*
+#  tmp_upstream/ 里的一次性探针脚本（dbg_*.py / inspect_*.py 等）：只保留已跟踪的
+#  10 个增量抽取脚本，其余本地保留不入库。
+/tmp_upstream/*.py

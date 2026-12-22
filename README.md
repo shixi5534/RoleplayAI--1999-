@@ -16,7 +16,7 @@
 | 应用层 | `src/roleplay/core/orchestrator.py` | `ChatOrchestrator`：情感 → RAG → 角色卡 → LLM → 复读 / 出戏守卫 → 记忆 / 摘要 |
 | 端口 / 适配 | `core/llm/` · `core/emotion/` · `core/rag/` · `core/voice/` | LLM / 情感 / RAG / 语音抽象与可替换实现（Mock / OpenAI / Chroma / STT / TTS / 原声切片） |
 | 知识 / 记忆 | `core/knowledge/` · `core/session_memory.py` | 向量库 + BM25、长期记忆、事件 / 画像提取、会话摘要落盘 |
-| 前端 | `frontend/` | 聊天 / Live2D / 语音 / 模型切换 / 知识库面板 / 宠物页（Spine 渲染 + 原声台词 + 双语字幕） |
+| 前端 | `frontend-v3/` | **默认前端「Lunaria · 夜航手记」**：月下沙龙 Live2D 舞台 / 流式聊天 / 角色 / 书库 / 模型 / 声音 / 设置；旧 `frontend/` 与 `frontend-v2/` 保留作兼容 |
 | 桌面端 | `desktop/` | Electron 薄壳：窗口管理、后端拉起、OCR、拖拽物理、自主漫步、控制服务 |
 | 测试 | `tests/` | 单元 / 集成 / QA 回归，镜像 `src/roleplay` |
 
@@ -48,8 +48,8 @@ uvicorn roleplay.main:app --host 127.0.0.1 --port 8000
 
 启动后访问 **http://127.0.0.1:8000/** 即聊天页：
 
-- 左侧为 Live2D 数字人「无名者」，资源已就位于 `frontend/assets/lib/`（pixi / cubismcore / live2d-display）
-  与 `frontend/assets/live2d/wmz/314701/`（模型）。
+- 根路径现在是全新的 **Lunaria · 夜航手记**（源码在 `frontend-v3/`，技术栈 Vite + React + TypeScript + 自研 Live2D 接入）。旧首页仍可在 `/legacy/` 打开，V2 仍在 `/v2/`。前端构建、分包、可访问性与 QA 读数的现行说明见 [`frontend-v3/README.md`](frontend-v3/README.md) 与 `docs/frontend/07/08/09/10`（体验优化 / 官网风格 / 多造型舞台 / 细节打磨）。
+- 左侧为数字人「无名者」，现有 **6 套造型**：3 套 Live2D 立绘（`frontend/assets/live2d/wmz/314701|314702|314704/`）+ 3 只 Spine 小人（`frontend/assets/spine/`）。侧栏「造型衣橱」一键换装，选中即真加载；神情/动作菜单按该造型真实拥有的清单动态生成。详见 [`docs/frontend/09-多造型舞台_20261217.md`](docs/frontend/09-多造型舞台_20261217.md)。
 - 右侧聊天框输入消息，后端以 SSE 流式返回；`emotion` 事件驱动数字人切换表情/动作，`chunk` 事件流式渲染文本。
 - 试试输入「我有点难过」「我好生气」观察表情联动。
 - 默认 `mock` 模式：LLM/情感/RAG 均为可替换的本地实现，无需联网或 Key。

@@ -1,364 +1,288 @@
 {
-  "model": "cn:kimi-k2.6",
-  "prompt_version": "v1",
+  "model": "cn:glm-5.3-flash",
+  "prompt_version": "v3",
   "report": {
-    "chunks": 8,
-    "extracted": 8,
-    "cache_hits": 0,
+    "chunks": 20,
+    "extracted": 17,
+    "cache_hits": 3,
     "failed": 0,
     "entities": 0,
     "edges": 0,
-    "seconds": 24.6,
+    "seconds": 27.1,
     "usage": {
-      "prompt_tokens": 6715,
-      "completion_tokens": 3919,
-      "calls": 8,
+      "prompt_tokens": 13453,
+      "completion_tokens": 13684,
+      "calls": 17,
       "retries": 0,
       "failures": 0,
-      "total_tokens": 10634
+      "total_tokens": 27137
     },
     "stages": {
       "extract": {
-        "todo": 8,
-        "cache_hits": 0
+        "todo": 17,
+        "cache_hits": 3
       }
     }
   },
   "summary": {
-    "chunks": 8,
-    "ok": 8,
+    "chunks": 20,
+    "ok": 20,
     "failed": 0,
-    "entities_raw": 45,
-    "relations_raw": 46,
-    "empty": 2,
-    "avg_entities": 5.62,
-    "avg_relations": 5.75
+    "entities_raw": 226,
+    "relations_raw": 97,
+    "empty": 1,
+    "avg_entities": 11.3,
+    "avg_relations": 4.85
   },
   "results": [
     {
-      "chunk_id": "mainline__000_此即明日:0.0.0",
-      "chapter": "此即明日",
-      "scene": "序章0-1",
-      "chars": 1152,
+      "chunk_id": "mainline__101_在我们的时代里:0.0.0",
+      "chapter": "在我们的时代里",
+      "scene": "恶童坏种",
+      "chars": 1212,
       "speakers": [
-        "星锑",
+        "“小巨人”汤米",
+        "“南瓜头”詹姆",
+        "维尔汀",
         "APPLe",
-        "调查员Ⅱ",
-        "调查员Ⅰ"
-      ],
-      "extraction": {
-        "entities": [
-          {
-            "name": "星锑",
-            "type": "角色",
-            "aliases": [],
-            "desc": "APPLe号船长，自称海盗，热爱摇滚乐与唱片"
-          },
-          {
-            "name": "APPLe",
-            "type": "角色",
-            "aliases": [],
-            "desc": "星锑的同伴，称呼星锑为船长"
-          },
-          {
-            "name": "调查员Ⅱ",
-            "type": "角色",
-            "aliases": [],
-            "desc": "自称基金会调查员，被星锑误抓"
-          },
-          {
-            "name": "调查员Ⅰ",
-            "type": "角色",
-            "aliases": [],
-            "desc": "自称基金会调查员，被星锑误抓"
-          },
-          {
-            "name": "重塑之手",
-            "type": "组织",
-            "aliases": [],
-            "desc": "攻击星锑船只的恐怖主义组织"
-          },
-          {
-            "name": "基金会",
-            "type": "组织",
-            "aliases": [],
-            "desc": "调查员Ⅰ与调查员Ⅱ所属的组织"
-          },
-          {
-            "name": "APPLe号",
-            "type": "物品",
-            "aliases": [
-              "摇滚巨轮"
-            ],
-            "desc": "星锑的船，正被重塑之手炮击"
-          },
-          {
-            "name": "唱片",
-            "type": "物品",
-            "aliases": [],
-            "desc": "星锑珍藏的音乐唱片"
-          },
-          {
-            "name": "英国伦敦",
-            "type": "地点",
-            "aliases": [],
-            "desc": "1966年暴雨降临的地点"
-          },
-          {
-            "name": "暴雨",
-            "type": "概念",
-            "aliases": [],
-            "desc": "即将降临的神秘灾难现象"
-          }
-        ],
-        "relations": [
-          {
-            "src": "星锑",
-            "relation": "驾驶",
-            "dst": "APPLe号",
-            "evidence": "APPLe号“摇滚巨轮”迎来了最不受欢迎的乘客",
-            "confidence": 0.9
-          },
-          {
-            "src": "星锑",
-            "relation": "抓捕",
-            "dst": "调查员Ⅱ",
-            "evidence": "本海盗将对你们这几天的跟踪罪行——进行正式的公开审讯",
-            "confidence": 0.9
-          },
-          {
-            "src": "星锑",
-            "relation": "抓捕",
-            "dst": "调查员Ⅰ",
-            "evidence": "本海盗将对你们这几天的跟踪罪行——进行正式的公开审讯",
-            "confidence": 0.9
-          },
-          {
-            "src": "调查员Ⅱ",
-            "relation": "隶属于",
-            "dst": "基金会",
-            "evidence": "我们是基金会的调查员",
-            "confidence": 1.0
-          },
-          {
-            "src": "调查员Ⅰ",
-            "relation": "隶属于",
-            "dst": "基金会",
-            "evidence": "我们是基金会的调查员",
-            "confidence": 1.0
-          },
-          {
-            "src": "重塑之手",
-            "relation": "攻击",
-            "dst": "APPLe号",
-            "evidence": "我们身后多了一只漆黑的大船。它正在向我们炮击",
-            "confidence": 0.95
-          },
-          {
-            "src": "APPLe",
-            "relation": "识别出",
-            "dst": "重塑之手",
-            "evidence": "船长，那是重塑之手的标志",
-            "confidence": 0.95
-          },
-          {
-            "src": "星锑",
-            "relation": "持有",
-            "dst": "唱片",
-            "evidence": "这些唱片很珍贵的",
-            "confidence": 0.9
-          },
-          {
-            "src": "暴雨",
-            "relation": "位于",
-            "dst": "英国伦敦",
-            "evidence": "【标题卡】1966英国伦敦",
-            "confidence": 0.8
-          }
-        ],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "mainline__108_忧郁的热带:8.2.0",
-      "chapter": "忧郁的热带",
-      "scene": "第八章8-09.2",
-      "chars": 338,
-      "speakers": [
-        "金伯利女郎",
-        "白朗姆",
-        "贫民区少年"
-      ],
-      "extraction": {
-        "entities": [
-          {
-            "name": "金伯利女郎",
-            "type": "角色",
-            "aliases": [],
-            "desc": "下手不知轻重的女性角色，轻松摆平了挑事少年"
-          },
-          {
-            "name": "白朗姆",
-            "type": "角色",
-            "aliases": [],
-            "desc": "认识少年们的父亲，了解兄弟会行事风格"
-          },
-          {
-            "name": "贫民区少年",
-            "type": "角色",
-            "aliases": [],
-            "desc": "自称兄弟会信众，被吓尿后逃离的少年"
-          },
-          {
-            "name": "兄弟会",
-            "type": "组织",
-            "aliases": [],
-            "desc": "能动刀子解决问题的暴力组织"
-          }
-        ],
-        "relations": [
-          {
-            "src": "金伯利女郎",
-            "relation": "驱赶",
-            "dst": "贫民区少年",
-            "evidence": "赶走上来挑事的孩子后，她撒气般将脚边的瓶罐一一踹入河中",
-            "confidence": 0.95
-          },
-          {
-            "src": "白朗姆",
-            "relation": "认识",
-            "dst": "贫民区少年",
-            "evidence": "我认识你们的老爹",
-            "confidence": 0.9
-          },
-          {
-            "src": "贫民区少年",
-            "relation": "自称属于",
-            "dst": "兄弟会",
-            "evidence": "要是让他知道你们说自己是兄弟会的人",
-            "confidence": 0.9
-          },
-          {
-            "src": "白朗姆",
-            "relation": "否定",
-            "dst": "贫民区少年",
-            "evidence": "我敢保证兄弟会的人根本不认识他们",
-            "confidence": 0.9
-          },
-          {
-            "src": "白朗姆",
-            "relation": "评价",
-            "dst": "金伯利女郎",
-            "evidence": "我现在确信你真是个魅魔了，小姐。你下手真的没有轻重",
-            "confidence": 0.85
-          }
-        ],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "mainline__113_他者的悲哀:13.0.0",
-      "chapter": "他者的悲哀",
-      "scene": "",
-      "chars": 12,
-      "speakers": [],
-      "extraction": {
-        "entities": [],
-        "relations": [],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "activity__20101_飞驰_明日之城:14.0.1",
-      "chapter": "飞驰！明日之城",
-      "scene": "",
-      "chars": 1113,
-      "speakers": [
-        "J",
-        "玛蒂尔达",
-        "先驱者",
-        "？？？",
-        "莱格斯",
-        "杰洛",
-        "使徒米修斯"
-      ],
-      "extraction": {
-        "entities": [],
-        "relations": [],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "activity__305201_入雅典记:2.0.2",
-      "chapter": "入雅典记",
-      "scene": "",
-      "chars": 185,
-      "speakers": [
         "星锑"
       ],
       "extraction": {
         "entities": [
           {
-            "name": "星锑",
+            "name": "汤米",
             "type": "角色",
             "aliases": [],
-            "desc": "自称“伦敦传奇”的角色，热情开朗"
+            "desc": ""
+          },
+          {
+            "name": "詹姆",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
           },
           {
             "name": "维尔汀",
             "type": "角色",
             "aliases": [],
-            "desc": "星锑对话的对象，未直接出场"
+            "desc": ""
           },
           {
-            "name": "伦敦",
-            "type": "地点",
+            "name": "APPLe",
+            "type": "角色",
             "aliases": [],
-            "desc": "星锑自称所属的城市"
+            "desc": ""
           },
           {
-            "name": "雅典",
+            "name": "星锑",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "维尔汀的箱子",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "手提箱",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "唱片",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "纺车",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "线",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "湖泊",
             "type": "地点",
             "aliases": [],
-            "desc": "星锑当前所在的城市"
+            "desc": ""
+          },
+          {
+            "name": "树洞",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "军官",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "蛇怪们（Basilisk",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "《儿童权利宣言》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "亚文化运动",
+            "type": "事件",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "二十年代",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "《在我们的时代里》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "恶童坏种",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
           }
         ],
         "relations": [
           {
-            "src": "星锑",
-            "relation": "自称属于",
-            "dst": "伦敦",
-            "evidence": "正如伦敦属于星锑",
-            "confidence": 0.95
+            "src": "汤米",
+            "relation": "同伴",
+            "dst": "詹姆",
+            "evidence": "",
+            "confidence": 0.6
           },
           {
-            "src": "星锑",
-            "relation": "前往",
-            "dst": "雅典",
-            "evidence": "雅典也理应属于……",
-            "confidence": 0.8
+            "src": "汤米",
+            "relation": "获得",
+            "dst": "维尔汀的箱子",
+            "evidence": "",
+            "confidence": 0.6
           },
           {
-            "src": "星锑",
-            "relation": "认识",
+            "src": "詹姆",
+            "relation": "对立",
+            "dst": "APPLe",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "汤米",
+            "relation": "对立",
             "dst": "维尔汀",
-            "evidence": "放心交给我吧，维尔汀～",
-            "confidence": 0.95
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀的箱子",
+            "relation": "隶属",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "汤米",
+            "relation": "希望",
+            "dst": "军官",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "詹姆",
+            "relation": "以……称呼",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "APPLe",
+            "relation": "帮助",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "APPLe",
+            "relation": "提及",
+            "dst": "《儿童权利宣言》",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀",
+            "relation": "关注",
+            "dst": "星锑",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "APPLe",
+            "relation": "关注",
+            "dst": "星锑",
+            "evidence": "",
+            "confidence": 0.6
           },
           {
             "src": "星锑",
-            "relation": "承诺帮助",
+            "relation": "发生于",
+            "dst": "湖泊",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "星锑",
+            "relation": "守护/拥有",
+            "dst": "唱片",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "线",
+            "relation": "缠绕于",
+            "dst": "纺车",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀",
+            "relation": "似曾相识该场景",
+            "dst": "湖泊",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "星锑",
+            "relation": "同伴",
             "dst": "维尔汀",
-            "evidence": "放心交给我吧，维尔汀～",
-            "confidence": 0.9
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "星锑",
+            "relation": "同伴",
+            "dst": "APPLe",
+            "evidence": "",
+            "confidence": 0.6
           }
         ],
         "ok": true,
@@ -367,430 +291,2204 @@
       }
     },
     {
-      "chunk_id": "activity__385101_聚合浪潮:0.0.1",
-      "chapter": "聚合浪潮",
-      "scene": "",
-      "chars": 1081,
+      "chunk_id": "mainline__106_今夜星光灿烂:13.0.0",
+      "chapter": "今夜星光灿烂",
+      "scene": "费切尔怪鸟",
+      "chars": 1167,
       "speakers": [
-        "露西",
-        "X",
-        "小梅斯梅尔",
+        "卡卡尼亚",
+        "小贩Ⅱ",
+        "维也纳警卫",
+        "伊索尔德"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "卡卡尼亚",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "维也纳警卫",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "小贩Ⅱ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "卡卡尼亚",
+            "relation": "被通缉/被追捕",
+            "dst": "维也纳警卫",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "小贩Ⅱ",
+            "relation": "协助（提供隐形斗篷",
+            "dst": "卡卡尼亚",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维也纳警卫",
+            "relation": "认定并追捕（叛国贼",
+            "dst": "卡卡尼亚",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "mainline__109_疯癫与文明:7.0.3",
+      "chapter": "疯癫与文明",
+      "scene": "蛛丝网",
+      "chars": 1104,
+      "speakers": [
+        "虚构集",
+        "十四行诗",
         "维尔汀"
       ],
       "extraction": {
         "entities": [
           {
-            "name": "露西",
+            "name": "虚构集",
             "type": "角色",
             "aliases": [],
-            "desc": "拉普拉斯的意识唤醒者，算力强大，主动要求操作干涉仪"
+            "desc": "不知名作家，陷入自我怀疑，认为科马拉监狱与自己的小说存在对应关系"
           },
           {
-            "name": "X",
+            "name": "十四行诗",
             "type": "角色",
             "aliases": [],
-            "desc": "拉普拉斯研究员，干涉仪的操作者，熟悉仪器原理"
-          },
-          {
-            "name": "小梅斯梅尔",
-            "type": "角色",
-            "aliases": [],
-            "desc": "对实验有担忧的神秘学家，产生好奇心后参与实验"
+            "desc": "与虚构集对话，提及似曾相识的既视感（déjà vu）和卡卡尼亚"
           },
           {
             "name": "维尔汀",
             "type": "角色",
             "aliases": [],
-            "desc": "陪同小梅斯梅尔参与实验的角色"
+            "desc": "提着箱子的能量扰动学家，认可虚构集的独特视角"
+          },
+          {
+            "name": "科马拉监狱",
+            "type": "地点",
+            "aliases": [],
+            "desc": "虚构集认为其人物与自己的小说一一对应的监狱"
+          },
+          {
+            "name": "阿莱夫",
+            "type": "角色",
+            "aliases": [],
+            "desc": "唯一能看懂虚构集小说的人，推测就在科马拉监狱之中"
+          },
+          {
+            "name": "德洛丝女士",
+            "type": "角色",
+            "aliases": [],
+            "desc": "盲眼的织工，崇奉巴比伦之骰却被其夺去双眼，踪迹被隐匿"
+          },
+          {
+            "name": "狱卒小姐",
+            "type": "角色",
+            "aliases": [],
+            "desc": "银行职员，为遗忘可怕的过去，甘愿让跨国集团的新制度侵蚀小镇"
+          },
+          {
+            "name": "理想家先生",
+            "type": "角色",
+            "aliases": [],
+            "desc": "死于谋杀案的赶驴人幽灵，遭遇袭击"
+          },
+          {
+            "name": "巴比伦之骰",
+            "type": "概念",
+            "aliases": [],
+            "desc": "德洛丝女士所崇奉的存在"
+          },
+          {
+            "name": "卡卡尼亚",
+            "type": "角色",
+            "aliases": [],
+            "desc": "曾告诉十四行诗既视感是一种潜意识矛盾冲突的感知障碍"
+          },
+          {
+            "name": "阿马尔菲塔诺",
+            "type": "地点",
+            "aliases": [],
+            "desc": "从阿马尔菲塔诺到科马拉，故事与现实构成巨大整体"
+          },
+          {
+            "name": "小镇",
+            "type": "地点",
+            "aliases": [],
+            "desc": "缺乏某种至关重要的元素，各篇章无法交汇而走向瓦解"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "mainline__112_远征记:5.0.3",
+      "chapter": "远征记",
+      "scene": "一个儿子的自白",
+      "chars": 1114,
+      "speakers": [
+        "维尔汀",
+        "军长伊万"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "维尔汀",
+            "type": "角色",
+            "aliases": [],
+            "desc": "司辰，冷静直接地提问"
+          },
+          {
+            "name": "军长伊万",
+            "type": "角色",
+            "aliases": [],
+            "desc": "哥萨克军长，经历'暴雨'失去母亲，与佳琳娜夫人重逢"
+          },
+          {
+            "name": "佳琳娜夫人",
+            "type": "角色",
+            "aliases": [],
+            "desc": "'暴雨'后出现的人物，生前是一位一生无子的教师，被伊万当作'母亲'"
+          },
+          {
+            "name": "伊万的母亲",
+            "type": "角色",
+            "aliases": [],
+            "desc": "伊万在第一次'暴雨'中失去的母亲"
+          },
+          {
+            "name": "伊万的父亲",
+            "type": "角色",
+            "aliases": [],
+            "desc": "曾将年幼的伊万抱上马教他骑马"
+          },
+          {
+            "name": "暴雨",
+            "type": "事件",
+            "aliases": [],
+            "desc": "会带走熟悉的人，被带走者带着完整记忆与身份重现"
+          },
+          {
+            "name": "草原",
+            "type": "地点",
+            "aliases": [],
+            "desc": "金黄色的草原，哥萨克世代生活之地"
+          },
+          {
+            "name": "村庄",
+            "type": "地点",
+            "aliases": [],
+            "desc": "草原边缘的村落"
+          },
+          {
+            "name": "哥萨克",
+            "type": "概念",
+            "aliases": [],
+            "desc": "几个世纪以来在草原中成长、与之交战的民族"
+          },
+          {
+            "name": "1920年",
+            "type": "概念",
+            "aliases": [],
+            "desc": "伊万恍惚怀疑其真实性的时代"
+          },
+          {
+            "name": "栗色的牝马",
+            "type": "物品",
+            "aliases": [],
+            "desc": "伊万父亲用来教他骑马的马"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "mainline__114_应门者:19.0.0",
+      "chapter": "应门者",
+      "scene": "叛逆的剑",
+      "chars": 1140,
+      "speakers": [
+        "维尔汀",
+        "玛尔纱",
+        "？？？",
+        "小瑞安侬",
+        "德雷克",
+        "空铠甲"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "维尔汀",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "玛尔纱",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "小瑞安侬",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "德雷克",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "空铠甲",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "尘酿鹰",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "圣杯",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "卡美洛宫殿",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "重塑之手",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "驯鸟女巫",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "小瑞安侬",
+            "relation": "是",
+            "dst": "驯鸟女巫",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "尘酿鹰",
+            "relation": "属于/被驯养",
+            "dst": "小瑞安侬",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "玛尔纱",
+            "relation": "指挥/协同",
+            "dst": "小瑞安侬",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "玛尔纱",
+            "relation": "同伴",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "玛尔纱",
+            "relation": "遇见",
+            "dst": "小瑞安侬",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "小瑞安侬",
+            "relation": "使用",
+            "dst": "空铠甲",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "圣杯",
+            "relation": "离开",
+            "dst": "卡美洛宫殿",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "卡美洛宫殿",
+            "relation": "居住",
+            "dst": "重塑之手",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "德雷克",
+            "relation": "计划前往完成未竟之事并导",
+            "dst": "卡美洛宫殿",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "小瑞安侬",
+            "relation": "为……开路",
+            "dst": "德雷克",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "德雷克",
+            "relation": "请求",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__15101_复兴_乌卢鲁运动会:2.0.3",
+      "chapter": "复兴！乌卢鲁运动会",
+      "scene": "金格！金格！",
+      "chars": 1146,
+      "speakers": [
+        "可燃点",
+        "爱兹拉",
+        "维尔汀",
+        "沙丝绒"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "可燃点",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "爱兹拉",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "维尔汀",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "沙丝绒",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "澳大利亚蜜环菌",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "巢状类脐菇（幽灵蘑菇",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "金格",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "拉普拉斯研究员",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "隐秘的网",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "轮回者",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "寻水杖",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "诊疗室",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "澳大利亚东南部桉树种植园",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "复兴！乌卢鲁运动会",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "金格！金格！",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "爱兹拉",
+            "relation": "告知",
+            "dst": "澳大利亚蜜环菌",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "澳大利亚蜜环菌",
+            "relation": "发现",
+            "dst": "澳大利亚东南部桉树种植园",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "拉普拉斯研究员",
+            "relation": "研究",
+            "dst": "澳大利亚蜜环菌",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "澳大利亚蜜环菌",
+            "relation": "包含",
+            "dst": "隐秘的网",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "澳大利亚蜜环菌",
+            "relation": "需要",
+            "dst": "轮回者",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "巢状类脐菇（幽灵蘑菇",
+            "relation": "别名",
+            "dst": "金格",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "爱兹拉",
+            "relation": "点燃/引发",
+            "dst": "巢状类脐菇（幽灵蘑菇",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "可燃点",
+            "relation": "发动",
+            "dst": "巢状类脐菇（幽灵蘑菇",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "沙丝绒",
+            "relation": "怀疑",
+            "dst": "轮回者",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "沙丝绒",
+            "relation": "关心/担心赔偿",
+            "dst": "可燃点",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "爱兹拉",
+            "relation": "帮助",
+            "dst": "可燃点",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "爱兹拉",
+            "relation": "询问",
+            "dst": "沙丝绒",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀",
+            "relation": "询问",
+            "dst": "爱兹拉",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "金格！金格！",
+            "relation": "隶属",
+            "dst": "复兴！乌卢鲁运动会",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__20101_飞驰_明日之城:9.0.4",
+      "chapter": "飞驰！明日之城",
+      "scene": "再见，鼠辈",
+      "chars": 235,
+      "speakers": [
+        "乞丐布莱恩",
+        "猫眼维森"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "乞丐布莱恩",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "猫眼维森",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "J",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "贝克特",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "徽章",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "火苗",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "再见，鼠辈",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "《飞驰！明日之城》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__25101_唐人街影话:0.0.3",
+      "chapter": "唐人街影话",
+      "scene": "新警局故事",
+      "chars": 1142,
+      "speakers": [
+        "波蒂埃",
+        "神秘学警察Ⅱ",
+        "神秘学警察Ⅰ",
+        "埃尔登警长",
+        "梁月"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "波蒂埃",
+            "type": "角色",
+            "aliases": [],
+            "desc": "神秘学犯罪科警察，对梁月持轻视态度"
+          },
+          {
+            "name": "神秘学警察Ⅰ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "神秘学警察Ⅱ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "埃尔登警长",
+            "type": "角色",
+            "aliases": [],
+            "desc": "警长，对新来的梁月进行下马威"
+          },
+          {
+            "name": "梁月",
+            "type": "角色",
+            "aliases": [],
+            "desc": "夜巡特遣管理局见习执夜人，圣洛夫基金会东亚分部特别推荐，培训综合成绩第一名"
+          },
+          {
+            "name": "圣洛夫基金会东亚分部",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "夜巡特遣管理局",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "神秘学犯罪科",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "警长办公室",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "针人",
+            "type": "角色",
+            "aliases": [],
+            "desc": "连续袭击犯"
+          },
+          {
+            "name": "乔什",
+            "type": "角色",
+            "aliases": [],
+            "desc": "休假中的警员"
+          },
+          {
+            "name": "《唐人街影话》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "新警局故事",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__31101_长夜鸣笛:1.0.0",
+      "chapter": "长夜鸣笛",
+      "scene": "羊肠线",
+      "chars": 1122,
+      "speakers": [
+        "野树莓",
+        "乘务员女孩",
+        "傲慢的乘客",
+        "索尼娅",
+        "？？？",
+        "告死鸟"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "野树莓",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "乘务员女孩（艾玛",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "傲慢的乘客",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "索尼娅",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "？？？（列车长",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "告死鸟",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "列车",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "车站/车门前",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "车票",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "铁路局",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "索尼娅",
+            "relation": "施压/威胁",
+            "dst": "乘务员女孩（艾玛",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "乘务员女孩（艾玛",
+            "relation": "拦阻并安抚",
+            "dst": "索尼娅",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "索尼娅",
+            "relation": "认出并敬畏",
+            "dst": "告死鸟",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "告死鸟",
+            "relation": "告知",
+            "dst": "索尼娅",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "告死鸟",
+            "relation": "身份是……的列车长",
+            "dst": "列车",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "告死鸟",
+            "relation": "察觉/注视（怀疑",
+            "dst": "野树莓",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "野树莓",
+            "relation": "躲藏于角落，疑似窃取",
+            "dst": "车票",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "索尼娅",
+            "relation": "声称车票被抢",
+            "dst": "车票",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "野树莓",
+            "relation": "混入队列，恐惧危机",
+            "dst": "告死鸟",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "野树莓",
+            "relation": "发现",
+            "dst": "乘务员女孩（艾玛",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "索尼娅",
+            "relation": "威胁",
+            "dst": "铁路局",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__35101_绿松石蛇俱乐部:7.0.0",
+      "chapter": "绿松石蛇俱乐部",
+      "scene": "美洲漫步",
+      "chars": 1246,
+      "speakers": [
+        "野木蓝",
+        "洛伦兹蝴蝶",
+        "轰轰吼叫匣·X"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "野木蓝",
+            "type": "角色",
+            "aliases": [
+              "造假先生"
+            ],
+            "desc": "绿松石蛇俱乐部相关人员，参与仿制太阳石的制作，引导蝴蝶女士潜入拍卖会"
+          },
+          {
+            "name": "洛伦兹蝴蝶",
+            "type": "角色",
+            "aliases": [
+              "匪徒女士",
+              "蝴蝶女士"
+            ],
+            "desc": "身份不明的匪徒，来自洛伦兹研究所，擅长撬锁与观察神秘术辉光，拥有凌驾普通规则的能力"
+          },
+          {
+            "name": "轰轰吼叫匣·X",
+            "type": "物品",
+            "aliases": [],
+            "desc": "可观测混沌能量方向的智能装置"
+          },
+          {
+            "name": "绿松石蛇俱乐部",
+            "type": "组织",
+            "aliases": [],
+            "desc": "举办艺术品拍卖会的俱乐部"
+          },
+          {
+            "name": "阿兹特克太阳石",
+            "type": "物品",
+            "aliases": [],
+            "desc": "巨大的太阳石展品，此为佩雷斯先生为俱乐部制作的仿制品，是拍卖会的入口"
+          },
+          {
+            "name": "洛伦兹研究所",
+            "type": "组织",
+            "aliases": [],
+            "desc": "洛伦兹蝴蝶所属的研究机构，有自己观察神秘术辉光的方式"
+          },
+          {
+            "name": "新火仪式",
+            "type": "概念",
+            "aliases": [],
+            "desc": "阿兹特克仪式，邀请函诗句与'燧石刀'符号与之相关"
+          },
+          {
+            "name": "艺术品拍卖会",
+            "type": "事件",
+            "aliases": [],
+            "desc": "当晚举行的拍卖会，宾客已入场，正为潜入的最佳时机"
+          },
+          {
+            "name": "邀请函",
+            "type": "物品",
+            "aliases": [],
+            "desc": "印有诗句'神圣历与太阳历重新对齐，我们得以庆祝末日的推迟'及符号"
+          },
+          {
+            "name": "基金会徽章",
+            "type": "物品",
+            "aliases": [],
+            "desc": "洛伦兹蝴蝶用来撬锁的工具"
+          },
+          {
+            "name": "佩雷斯先生",
+            "type": "角色",
+            "aliases": [],
+            "desc": "为俱乐部制作太阳石仿制品做点缀的人"
+          },
+          {
+            "name": "特诺奇提特兰城",
+            "type": "地点",
+            "aliases": [],
+            "desc": "阿兹特克文明都城，被西班牙人攻陷"
+          },
+          {
+            "name": "墨西哥城大都会大教堂",
+            "type": "地点",
+            "aliases": [],
+            "desc": "1790年整修时在地下重新挖出太阳石，修建在昔日马约神庙之上"
+          },
+          {
+            "name": "马约神庙",
+            "type": "地点",
+            "aliases": [],
+            "desc": "昔日阿兹特克神庙，大教堂建于其上"
+          },
+          {
+            "name": "巴塞罗那",
+            "type": "地点",
+            "aliases": [],
+            "desc": "蝴蝶女士曾追杀（尾随）一名神秘学家的城市"
+          },
+          {
+            "name": "卡萨布兰卡",
+            "type": "地点",
+            "aliases": [],
+            "desc": "蝴蝶女士开枪时目标被石化咒抢先变成石头的城市"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "activity__39101_重燃_流金之海:3.0.0",
+      "chapter": "重燃！流金之海",
+      "scene": "皮提亚颂歌",
+      "chars": 1091,
+      "speakers": [
+        "？？？",
+        "荷米斯",
+        "纳西索斯",
+        "赫多涅",
+        "维尔汀"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "忒弥斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "荷米斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "纳西索斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "赫多涅",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "维尔汀",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "和平乌鲁",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "殿下",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "多多纳神谕",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "皮提亚颂歌",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "仪式广场",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "火山岛",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "水上运动会",
+            "type": "事件",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "水上竞技",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "圣火",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "战前仪式",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "启示的溪流",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "铅板",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "《重燃！流金之海》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "纳西索斯",
+            "relation": "是",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "赫多涅",
+            "relation": "是领袖（殿下",
+            "dst": "火山岛",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "赫多涅",
+            "relation": "询问",
+            "dst": "维尔汀",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀",
+            "relation": "告知",
+            "dst": "水上运动会",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "维尔汀",
+            "relation": "引用其公平公正原则",
+            "dst": "水上竞技",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "水上竞技",
+            "relation": "隶属",
+            "dst": "战前仪式",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "和平乌鲁",
+            "relation": "等同/托传讯",
+            "dst": "圣火",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "《重燃！流金之海》",
+            "relation": "包含",
+            "dst": "皮提亚颂歌",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮提亚颂歌",
+            "relation": "发生于",
+            "dst": "仪式广场",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__13904_凡人或英雄:2.0.0",
+      "chapter": "凡人或英雄",
+      "scene": "会饮",
+      "chars": 1157,
+      "speakers": [
+        "欧多拉",
+        "军官",
+        "赫多涅",
+        "欧洛斯",
+        "不耐烦的战士"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "欧多拉",
+            "type": "角色",
+            "aliases": [],
+            "desc": "红发少女，凯迈昂人，弓箭手，为被杀的亲人与国王通过决斗复仇，最终杀死军官"
+          },
+          {
+            "name": "军官",
+            "type": "角色",
+            "aliases": [],
+            "desc": "被击败的敌军军官，试图用财宝求饶未果，临死前诅咒欧多拉与凯迈昂人"
+          },
+          {
+            "name": "赫多涅",
+            "type": "角色",
+            "aliases": [],
+            "desc": "凯迈昂人的领航者，被称为'远射神钟爱的英雄'，武力超群，只凭拳头便能打死巨兽，主导征战与欢庆仪式"
+          },
+          {
+            "name": "欧洛斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": "凯迈昂人的预言者/领航者之一，主张出战前应筹备完善，因祭品逃跑一事被族人指责"
+          },
+          {
+            "name": "不耐烦的战士（安菲马科斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": "凯迈昂战士，对欧洛斯的谨慎与预言不满，参加海怪狩猎，真名为安菲马科斯"
+          },
+          {
+            "name": "凯迈昂人",
+            "type": "概念",
+            "aliases": [],
+            "desc": "追求力量的族群，遵循古老传统，征战前举行海怪狩猎欢庆仪式"
+          },
+          {
+            "name": "未具名的祭品",
+            "type": "角色",
+            "aliases": [],
+            "desc": "逃跑的祭品，被视为不好的征兆，据说是欧洛斯把绳索系得太松"
+          },
+          {
+            "name": "被杀死的国王",
+            "type": "角色",
+            "aliases": [],
+            "desc": "欧多拉的亲人、凯迈昂人的国王，被军官所杀"
+          },
+          {
+            "name": "远射神",
+            "type": "概念",
+            "aliases": [],
+            "desc": "钟爱赫多涅的神明"
+          },
+          {
+            "name": "神秘交易者",
+            "type": "角色",
+            "aliases": [],
+            "desc": "与赫多涅单独做交易、许诺建立新城邦的'她'（暗示可能与逃跑的祭品相关）"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__18603_银线结:2.0.0",
+      "chapter": "银线结",
+      "scene": "寄生蜂群",
+      "chars": 1252,
+      "speakers": [
+        "北方哨歌",
+        "老尼古拉",
+        "叶莲娜",
+        "助理研究员Ⅰ"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "北方哨歌",
+            "type": "角色",
+            "aliases": [
+              "瓦莲京娜",
+              "瓦莲京娜同志"
+            ],
+            "desc": ""
+          },
+          {
+            "name": "老尼古拉",
+            "type": "角色",
+            "aliases": [
+              "尼古拉同志"
+            ],
+            "desc": ""
+          },
+          {
+            "name": "叶莲娜",
+            "type": "角色",
+            "aliases": [
+              "叶莲娜同志"
+            ],
+            "desc": ""
+          },
+          {
+            "name": "助理研究员Ⅰ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "实验室",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "研究所",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "大厅公告栏",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "北境科考队",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "特利迦",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "理线学论文",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "实验报告",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "签到板",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "实验室签到册",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "沙鼠研究课题",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "老尼古拉的课题",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "项目招标结果公示",
+            "type": "事件",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "第三阶段实验",
+            "type": "事件",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "伏特加",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "北方哨歌",
+            "relation": "上下级（被指导",
+            "dst": "老尼古拉",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "位于",
+            "dst": "实验室",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "作者/研究者",
+            "dst": "理线学论文",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "作者/研究者",
+            "dst": "实验报告",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "研究",
+            "dst": "沙鼠研究课题",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "老尼古拉",
+            "relation": "研究",
+            "dst": "老尼古拉的课题",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "老尼古拉",
+            "relation": "批改者",
+            "dst": "理线学论文",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "叶莲娜",
+            "relation": "同事/友好",
+            "dst": "北方哨歌",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "叶莲娜",
+            "relation": "同事",
+            "dst": "老尼古拉",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "关联",
+            "dst": "特利迦",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "隶属",
+            "dst": "北境科考队",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "沙鼠研究课题",
+            "relation": "许可",
+            "dst": "项目招标结果公示",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "老尼古拉的课题",
+            "relation": "许可",
+            "dst": "项目招标结果公示",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "助理研究员Ⅰ",
+            "relation": "同事",
+            "dst": "北方哨歌",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "北方哨歌",
+            "relation": "参与",
+            "dst": "第三阶段实验",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__23501_太阳的背面:3.0.1",
+      "chapter": "太阳的背面",
+      "scene": "柔光",
+      "chars": 1172,
+      "speakers": [
+        "夏洛特",
+        "教练",
+        "小孩Ⅲ",
+        "小孩Ⅳ"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "夏洛特",
+            "type": "角色",
+            "aliases": [],
+            "desc": "年轻女孩，练习祭祀术的参赛者，因预选赛成绩不好而自我怀疑"
+          },
+          {
+            "name": "教练",
+            "type": "角色",
+            "aliases": [],
+            "desc": "指导夏洛特的女人，教授她以舞蹈与情感感受祭祀术的能量"
+          },
+          {
+            "name": "苏利丝",
+            "type": "概念",
+            "aliases": [],
+            "desc": "疗愈的、闪耀的、神圣的存在，被夏洛特称为'最好的朋友'"
+          },
+          {
+            "name": "盛日之眼",
+            "type": "概念",
+            "aliases": [],
+            "desc": "平衡的守护者，无尽之泉，夏洛特祷词中呼唤的对象"
+          },
+          {
+            "name": "小孩Ⅲ",
+            "type": "角色",
+            "aliases": [],
+            "desc": "关心夏洛特近况的小孩"
+          },
+          {
+            "name": "小孩Ⅳ",
+            "type": "角色",
+            "aliases": [],
+            "desc": "谈及夏洛特近况与预选赛成绩的小孩"
+          },
+          {
+            "name": "卡洛琳",
+            "type": "角色",
+            "aliases": [],
+            "desc": "向小孩Ⅳ告知夏洛特预选赛成绩的人"
+          },
+          {
+            "name": "花园",
+            "type": "地点",
+            "aliases": [],
+            "desc": "植物茂盛生长之处，教练带领夏洛特感受能量的场所"
+          },
+          {
+            "name": "？？？练习室",
+            "type": "地点",
+            "aliases": [],
+            "desc": "漆黑的房间，夏洛特独自布置触媒、练习祭祀术的场所"
+          },
+          {
+            "name": "乌卢鲁",
+            "type": "地点",
+            "aliases": [],
+            "desc": "教练提及的圣地，与当前场所形成对比"
+          },
+          {
+            "name": "记者",
+            "type": "角色",
+            "aliases": [],
+            "desc": "曾说过夏洛特不该出现在这里的记者"
+          },
+          {
+            "name": "比赛/预选赛",
+            "type": "事件",
+            "aliases": [],
+            "desc": "夏洛特参加的比赛，其预选赛成绩不佳"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__30601_三重赋格:5.0.0",
+      "chapter": "三重赋格",
+      "scene": "空心人",
+      "chars": 1138,
+      "speakers": [
+        "？？？",
+        "卡戎",
+        "威利",
+        "士兵Ⅰ",
+        "士兵Ⅱ"
+      ],
+      "extraction": {
+        "entities": [],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__34501_春日迟:1.0.1",
+      "chapter": "春日迟",
+      "scene": "故山",
+      "chars": 1208,
+      "speakers": [
+        "师姐",
+        "鹭鸶剪",
+        "阿措",
+        "伙计",
+        "客栈掌柜"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "师姐",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "鹭鸶剪",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "阿措",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "伙计",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "客栈掌柜",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "师父",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "师兄们",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "揽诸",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "故山",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "涣州",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "仙人镇",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "祝县",
+            "type": "地点",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "桃酥",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "绿豆糕",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "毛豆腐",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "气凝",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "师姐",
+            "relation": "亲属",
+            "dst": "鹭鸶剪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "鹭鸶剪",
+            "relation": "师妹",
+            "dst": "师姐",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "师姐",
+            "relation": "弟子",
+            "dst": "师父",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "鹭鸶剪",
+            "relation": "弟子",
+            "dst": "师父",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "阿措",
+            "relation": "请求",
+            "dst": "鹭鸶剪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "阿措",
+            "relation": "招待用餐",
+            "dst": "鹭鸶剪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "伙计",
+            "relation": "隶属",
+            "dst": "客栈掌柜",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "阿措",
+            "relation": "客人",
+            "dst": "客栈掌柜",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "揽诸",
+            "relation": "导致",
+            "dst": "涣州",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "character__900006_小狗与流浪汉:2.0.2",
+      "chapter": "小狗与流浪汉",
+      "scene": "误解相对论",
+      "chars": 1391,
+      "speakers": [
+        "APPLe",
+        "皮克勒斯",
+        "警察",
+        "朴素的青年",
+        "温迪",
+        "青年Ⅰ",
+        "青年Ⅱ",
+        "空想的青年Ⅰ",
+        "空想的青年Ⅱ"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "APPLe",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "温迪",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "皮克勒斯",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "警察",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "青年Ⅰ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "青年Ⅱ",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [
+          {
+            "src": "APPLe",
+            "relation": "发现",
+            "dst": "温迪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "APPLe",
+            "relation": "计划",
+            "dst": "皮克勒斯",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮克勒斯",
+            "relation": "寻找",
+            "dst": "温迪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮克勒斯",
+            "relation": "扯坏了其丝巾",
+            "dst": "温迪",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮克勒斯",
+            "relation": "穿过包围圈并影响情绪",
+            "dst": "警察",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮克勒斯",
+            "relation": "与……互动/被抚摸",
+            "dst": "青年Ⅰ",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "皮克勒斯",
+            "relation": "与……互动/被抚摸",
+            "dst": "青年Ⅱ",
+            "evidence": "",
+            "confidence": 0.6
+          },
+          {
+            "src": "青年Ⅱ",
+            "relation": "抚摸并赞美",
+            "dst": "皮克勒斯",
+            "evidence": "",
+            "confidence": 0.6
+          }
+        ],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "anecdote__1909_致温妮弗雷德:6.0.1",
+      "chapter": "致温妮弗雷德",
+      "scene": "离开与新英格兰",
+      "chars": 1155,
+      "speakers": [
+        "布莱恩",
+        "温妮弗雷德"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "布莱恩",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "温妮弗雷德",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "投资人",
+            "type": "组织",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "《新英格兰之梦》",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "吸血鬼夫人",
+            "type": "角色",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "笔记本",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "原始拷贝",
+            "type": "物品",
+            "aliases": [],
+            "desc": ""
+          },
+          {
+            "name": "时间",
+            "type": "概念",
+            "aliases": [],
+            "desc": ""
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "anecdote__1920_最佳乐队:1.0.1",
+      "chapter": "最佳乐队",
+      "scene": "淘金地",
+      "chars": 1111,
+      "speakers": [
+        "星锑",
+        "莱莉"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "星锑",
+            "type": "角色",
+            "aliases": [],
+            "desc": "摇滚海盗，对禁令感到愤怒，接受莱莉的演出邀请，有一位神秘学家朋友APPLe先生"
+          },
+          {
+            "name": "莱莉",
+            "type": "角色",
+            "aliases": [],
+            "desc": "司机女士，性格热情，不把禁令当回事，正在筹备演出，提及甲壳虫旅馆"
+          },
+          {
+            "name": "APPLe先生",
+            "type": "角色",
+            "aliases": [],
+            "desc": "星锑的苹果朋友，聪明的神秘学家，目前状态不佳需恢复"
+          },
+          {
+            "name": "启明会",
+            "type": "组织",
+            "aliases": [],
+            "desc": "其成员成为议员后推行诸多新规矩，控制警局和广播"
+          },
+          {
+            "name": "自治法令第二十九修正案",
+            "type": "概念",
+            "aliases": [],
+            "desc": "禁止本镇居民举办摇滚乐演出或持有相关音像制品"
+          },
+          {
+            "name": "甲壳虫旅馆",
+            "type": "地点",
+            "aliases": [],
+            "desc": "莱莉推荐星锑入住的旅馆，住客可免费入场演出，前台可给折扣"
+          },
+          {
+            "name": "小镇/淘金地",
+            "type": "地点",
+            "aliases": [],
+            "desc": "故事发生地，充满各种禁令，镇民被迫照做"
+          },
+          {
+            "name": "玩具手枪",
+            "type": "物品",
+            "aliases": [],
+            "desc": "莱莉持有的礼炮玩具，射出彩带"
+          },
+          {
+            "name": "西海岸神秘学家",
+            "type": "组织",
+            "aliases": [],
+            "desc": "曾袭击镇议会的一群神秘学家"
+          }
+        ],
+        "relations": [],
+        "ok": true,
+        "error": "",
+        "attempts": 1
+      }
+    },
+    {
+      "chunk_id": "anecdote__900013_交接日:0.0.1",
+      "chapter": "交接日",
+      "scene": "意料之外，命运之中",
+      "chars": 729,
+      "speakers": [
+        "玛蒂尔达",
+        "Z",
+        "纪律主任"
+      ],
+      "extraction": {
+        "entities": [
+          {
+            "name": "玛蒂尔达",
+            "type": "角色",
+            "aliases": [],
+            "desc": "刚毕业不久的学生，申请成为调查员，成绩优秀但年龄偏小，曾被认为不守纪律"
+          },
+          {
+            "name": "Z",
+            "type": "角色",
+            "aliases": [],
+            "desc": "黑发女士，基金会相关人士，建议玛蒂尔达先担任纪律协助教员"
+          },
+          {
+            "name": "纪律主任",
+            "type": "角色",
+            "aliases": [],
+            "desc": "请Z帮忙物色纪律协助教员人选，对玛蒂尔达的提名感到难以置信"
+          },
+          {
+            "name": "圣洛夫基金会总部",
+            "type": "地点",
+            "aliases": [],
+            "desc": "玛蒂尔达造访并遇到Z的大厅所在地"
+          },
+          {
+            "name": "圣洛夫基金会",
+            "type": "组织",
+            "aliases": [],
+            "desc": "玛蒂尔达向其提交调查员申请的机构"
+          },
+          {
+            "name": "调查员",
+            "type": "概念",
+            "aliases": [],
+            "desc": "伴随危险的工作，玛蒂尔达申请的目标职位"
+          },
+          {
+            "name": "纪律协助教员",
+            "type": "概念",
+            "aliases": [],
+            "desc": "Z建议玛蒂尔达先担任的过渡职位"
+          },
+          {
+            "name": "第一防线学校",
+            "type": "组织",
+            "aliases": [],
+            "desc": "玛蒂尔达的母校，近两年增设校外活动日课程"
+          },
+          {
+            "name": "校外活动日",
+            "type": "事件",
+            "aliases": [],
+            "desc": "拓展学习课程，学生参观基金会分部、拉普拉斯科研所、芝诺训练基地等"
           },
           {
             "name": "拉普拉斯",
             "type": "组织",
             "aliases": [],
-            "desc": "露西、X等人所属的研究机构"
+            "desc": "下属科研所可被参观的机构"
           },
           {
-            "name": "干涉仪",
-            "type": "物品",
-            "aliases": [],
-            "desc": "可通过混沌粒子投影预测舞台内情况的仪器"
-          },
-          {
-            "name": "混沌粒子",
-            "type": "概念",
-            "aliases": [],
-            "desc": "与意识交互可产生逼真现实空间的粒子"
-          },
-          {
-            "name": "雨幕舞台",
-            "type": "地点",
-            "aliases": [],
-            "desc": "展现科技急速发展的苏联可能性的虚拟空间"
-          },
-          {
-            "name": "苏联",
-            "type": "地点",
-            "aliases": [],
-            "desc": "资料记载的国家，雨幕舞台展现其某种可能性"
-          },
-          {
-            "name": "阿德勒研究员",
-            "type": "角色",
-            "aliases": [],
-            "desc": "X提及的另一位研究员，操作记录可能保存给他"
-          },
-          {
-            "name": "洛伦兹",
-            "type": "角色",
-            "aliases": [],
-            "desc": "X试图保守其秘密的人物"
-          }
-        ],
-        "relations": [
-          {
-            "src": "露西",
-            "relation": "隶属于",
-            "dst": "拉普拉斯",
-            "evidence": "属于拉普拉斯众人",
-            "confidence": 0.9
-          },
-          {
-            "src": "X",
-            "relation": "隶属于",
-            "dst": "拉普拉斯",
-            "evidence": "会对拉普拉斯的其他研究起到帮助",
-            "confidence": 0.9
-          },
-          {
-            "src": "X",
-            "relation": "操作",
-            "dst": "干涉仪",
-            "evidence": "X走上干涉仪的操作台，按下几个按键",
-            "confidence": 1.0
-          },
-          {
-            "src": "干涉仪",
-            "relation": "预测",
-            "dst": "雨幕舞台",
-            "evidence": "通过混沌粒子的投影对舞台内的情况做一些模糊的预测",
-            "confidence": 0.9
-          },
-          {
-            "src": "雨幕舞台",
-            "relation": "展现",
-            "dst": "苏联",
-            "evidence": "它向我们展现了一个科技急速发展的苏联",
-            "confidence": 0.9
-          },
-          {
-            "src": "X",
-            "relation": "保存给",
-            "dst": "阿德勒研究员",
-            "evidence": "下次再见到阿德勒研究员时，就可以向他传达了",
-            "confidence": 0.8
-          },
-          {
-            "src": "X",
-            "relation": "保守秘密",
-            "dst": "洛伦兹",
-            "evidence": "试图保守洛伦兹的秘密已极难做到",
-            "confidence": 0.9
-          },
-          {
-            "src": "露西",
-            "relation": "陪同",
-            "dst": "小梅斯梅尔",
-            "evidence": "你的身边还有维尔汀与露西女士的陪同",
-            "confidence": 0.9
-          },
-          {
-            "src": "维尔汀",
-            "relation": "陪同",
-            "dst": "小梅斯梅尔",
-            "evidence": "你的身边还有维尔汀与露西女士的陪同",
-            "confidence": 0.9
-          },
-          {
-            "src": "露西",
-            "relation": "要求操作",
-            "dst": "干涉仪",
-            "evidence": "露西女士，我可以代替你操作干涉仪",
-            "confidence": 0.9
-          },
-          {
-            "src": "X",
-            "relation": "同意",
-            "dst": "露西",
-            "evidence": "露西女士，这的确是一个很好的提议",
-            "confidence": 0.9
-          }
-        ],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "anecdote__1901_雾行者角色故事:2.0.1",
-      "chapter": "雾行者角色故事",
-      "scene": "",
-      "chars": 671,
-      "speakers": [
-        "雾行者",
-        "未锈铠",
-        "？？？"
-      ],
-      "extraction": {
-        "entities": [
-          {
-            "name": "雾行者",
-            "type": "角色",
-            "aliases": [],
-            "desc": "本片段说话人之一，福葛家族成员，对父亲感情复杂"
-          },
-          {
-            "name": "未锈铠",
-            "type": "角色",
-            "aliases": [],
-            "desc": "本片段说话人之一，能感知他人情感的神秘存在"
-          },
-          {
-            "name": "雾行者的父亲",
-            "type": "角色",
-            "aliases": [
-              "他",
-              "父亲"
-            ],
-            "desc": "已故的雾行者，一生钻研改良福葛家族神秘术"
-          },
-          {
-            "name": "雾行者的母亲",
-            "type": "角色",
-            "aliases": [
-              "母亲"
-            ],
-            "desc": "雾行者提及的家人，未被陪伴"
-          },
-          {
-            "name": "福葛家族",
+            "name": "芝诺",
             "type": "组织",
             "aliases": [],
-            "desc": "拥有神秘术的家族，雾行者与其父亲所属"
+            "desc": "拥有训练基地，可被参观的机构"
           },
           {
-            "name": "伦敦城",
-            "type": "地点",
+            "name": "校外巡礼",
+            "type": "事件",
             "aliases": [],
-            "desc": "雾行者职务所在的城市"
-          },
-          {
-            "name": "魔精",
-            "type": "概念",
-            "aliases": [],
-            "desc": "从丛林深处窜出包围角色的黑影生物"
-          },
-          {
-            "name": "雾行者职务",
-            "type": "概念",
-            "aliases": [
-              "雾行者这个称号",
-              "雾行者这个职务"
-            ],
-            "desc": "伦敦城唯一的职务，被赋予很多意义"
-          },
-          {
-            "name": "福葛家族的神秘术",
-            "type": "概念",
-            "aliases": [],
-            "desc": "雾行者父亲一生钻研改良的神秘术"
-          },
-          {
-            "name": "神秘术",
-            "type": "概念",
-            "aliases": [],
-            "desc": "雾行者父亲研究的对象，现代社会中的特殊能力"
+            "desc": "学生们原本每年唯一的盼头"
           }
         ],
-        "relations": [
-          {
-            "src": "雾行者的父亲",
-            "relation": "钻研改良",
-            "dst": "福葛家族的神秘术",
-            "evidence": "他用了自己的一生去钻研改良福葛家族的神秘术",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者的父亲",
-            "relation": "担任",
-            "dst": "雾行者职务",
-            "evidence": "他是雾行者，整个伦敦城只有一个的雾行者",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者的父亲",
-            "relation": "疏于陪伴",
-            "dst": "雾行者",
-            "evidence": "他几乎没有陪伴过我和母亲",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者的父亲",
-            "relation": "疏于陪伴",
-            "dst": "雾行者的母亲",
-            "evidence": "他几乎没有陪伴过我和母亲",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者",
-            "relation": "曾经崇拜",
-            "dst": "雾行者的父亲",
-            "evidence": "在我还是个小孩的时候，我曾经也想要成为雾行者，也曾经非常崇拜我的父亲",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者",
-            "relation": "曾经想要成为",
-            "dst": "雾行者职务",
-            "evidence": "在我还是个小孩的时候，我曾经也想要成为雾行者",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者",
-            "relation": "否定",
-            "dst": "雾行者职务",
-            "evidence": "雾行者这个职务与挑粪工并没有什么区别",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者",
-            "relation": "否定",
-            "dst": "雾行者的父亲",
-            "evidence": "我永远不会像父亲那样",
-            "confidence": 1.0
-          },
-          {
-            "src": "雾行者",
-            "relation": "隶属于",
-            "dst": "福葛家族",
-            "evidence": "改良福葛家族的神秘术",
-            "confidence": 0.8
-          },
-          {
-            "src": "未锈铠",
-            "relation": "感知到",
-            "dst": "雾行者",
-            "evidence": "您很敬仰您的父亲，某人能够感受得到",
-            "confidence": 1.0
-          },
-          {
-            "src": "魔精",
-            "relation": "包围",
-            "dst": "雾行者",
-            "evidence": "这些魔精是什么时候追过来的？",
-            "confidence": 1.0
-          },
-          {
-            "src": "魔精",
-            "relation": "包围",
-            "dst": "未锈铠",
-            "evidence": "这些魔精是什么时候追过来的？",
-            "confidence": 1.0
-          }
-        ],
-        "ok": true,
-        "error": "",
-        "attempts": 1
-      }
-    },
-    {
-      "chunk_id": "anecdote__1924_在路上:5.0.1",
-      "chapter": "在路上",
-      "scene": "",
-      "chars": 781,
-      "speakers": [
-        "坎吉拉",
-        "贾纳丹",
-        "学生",
-        "扒手",
-        "警员Ⅰ",
-        "警员Ⅱ"
-      ],
-      "extraction": {
-        "entities": [
-          {
-            "name": "坎吉拉",
-            "type": "角色",
-            "aliases": [],
-            "desc": "被贾纳丹挟持的人质之一，关心学生"
-          },
-          {
-            "name": "贾纳丹",
-            "type": "角色",
-            "aliases": [],
-            "desc": "携带包逃跑的罪犯，挟持了两个人质"
-          },
-          {
-            "name": "扒手",
-            "type": "角色",
-            "aliases": [],
-            "desc": "被警员殴打审讯的窃贼，指出了货箱方向"
-          },
-          {
-            "name": "警员Ⅰ",
-            "type": "角色",
-            "aliases": [],
-            "desc": "审讯扒手的警察，追问包和人质的去向"
-          },
-          {
-            "name": "警员Ⅱ",
-            "type": "角色",
-            "aliases": [],
-            "desc": "发现贾纳丹跳车的警察，呼叫集合追捕"
-          },
-          {
-            "name": "货箱",
-            "type": "地点",
-            "aliases": [],
-            "desc": "扒手指出的方向，警察走向的地点"
-          }
-        ],
-        "relations": [
-          {
-            "src": "贾纳丹",
-            "relation": "挟持",
-            "dst": "坎吉拉",
-            "evidence": "贾纳丹那个混账，带着两个人质跳车了",
-            "confidence": 0.9
-          },
-          {
-            "src": "贾纳丹",
-            "relation": "威胁",
-            "dst": "坎吉拉",
-            "evidence": "他甩开坎吉拉的手，用刀子指向了她",
-            "confidence": 0.95
-          },
-          {
-            "src": "警员Ⅰ",
-            "relation": "殴打",
-            "dst": "扒手",
-            "evidence": "警棍重重地捅在他肚子上",
-            "confidence": 0.95
-          },
-          {
-            "src": "警员Ⅰ",
-            "relation": "审讯",
-            "dst": "扒手",
-            "evidence": "你最后一次见到他们，是在哪里",
-            "confidence": 0.9
-          },
-          {
-            "src": "扒手",
-            "relation": "指向",
-            "dst": "货箱",
-            "evidence": "用手指指出了货箱的方向",
-            "confidence": 0.95
-          }
-        ],
+        "relations": [],
         "ok": true,
         "error": "",
         "attempts": 1

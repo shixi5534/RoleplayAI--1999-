@@ -29,10 +29,23 @@ docs = ["pypdf>=4.0", "python-docx>=1.1"]
 # 拒绝，表现是所有 SynthesisRequest 都返回 WSServerHandshakeError 403
 # （wss://speech.platform.bing.com）。降级会直接把语音回退路径打死。
 voice = ["edge-tts>=7.3.1", "faster-whisper>=1.0"]
+# QQ 渠道（NapCatQQ / OneBot v11）依赖 websockets。此前只在 requirements.txt 的
+# 注释段里提过，pyproject 完全没声明，导致按 README 的 `pip install -e ".[dev]"`
+# 装完后 `from roleplay.main import app` 直接 ModuleNotFoundError——
+# 因为 main.py 曾无条件顶层导入 qq_onebot。现在既声明依赖（审查 P1-3），
+# main.py 也改为按需导入，两条防线都在。
+qq = ["websockets>=12.0"]
 # numpy 已是基线依赖（见上）；保留此项仅为兼容既有的 `pip install roleplay-ai[emotion]`
 # 安装命令，install 后不会额外引入任何包。
 emotion = ["numpy>=1.26"]
-dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "httpx==0.28.1"]
+dev = [
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "httpx==0.28.1",
+    # 审查 P2-7：ruff/mypy 此前不在任何依赖清单里，检查结果随机器漂移。
+    "ruff>=0.9",
+    "mypy>=1.13",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -40,3 +53,60 @@ where = ["src"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# 真实语料/图谱集成测试用 `-m "not live"` 排除，默认只跑单元测试（审查 P2-6）。
+markers = [
+    "live: 需要真实语料/图谱/外部模型的集成测试（慢，默认 CI 可用 -m \"not live\" 跳过）",
+]
+
+# ── 工具链配置（审查 P2-7：此前仓库内没有，ruff 以全规则集运行）──
+[tool.ruff]
+# 120 而非 100：本项目注释/文档字符串通篇中文，按「字符数」计 100 会把大量
+# 正常的中文长句判为超长（实测 100 → 74 条，120 → 20 条，且剩下的都是真该拆的行）。
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# 规则集固定下来，避免"每台机器结果不同"。
+# 忽略项的理由：
+# - B008：FastAPI `Depends()` 作为默认参数是官方推荐写法，非真问题；
+# - UP006/UP035/UP037：`typing.List` 等旧式注解在本项目属历史风格，替换价值低、
+#   改动面大，留待独立重构；
+# - ANN：注解完整性属长期目标，尚未纳入门禁。
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "S", "ASYNC", "BLE"]
+# RUF001/002/003 是「全角标点/易混淆字符」检查。本项目的注释与文档字符串**通篇是中文**，
+# 全角冒号「：」、逗号「，」、括号是正常的书写规范，不是笔误。不排除的话会产生
+# 15000+ 条纯噪声（实测 RUF002 7518 + RUF003 6596 + RUF001 1603），把真问题淹没。
+#
+# 其余豁免逐条说明（都是**有意的设计取舍**，不是待办）：
+# - S110/S112：`try/except: pass`。本项目的降级路径刻意「绝不向上抛」——
+#   检索通道失败只能静默跳过，否则一条通道挂掉会打死整轮对话。可观测性由
+#   core/degrade.py 提供（计数 + 堆栈），不是靠抛异常。
+# - S324：md5/sha1 只用于缓存键/指纹，不是安全哈希。
+# - S310/S311：urlopen/random 用于本地资源与可复现采样，不涉密。
+# - S101：src 内少数 assert 是「绝不该发生」的内部不变量。
+# - B905：`zip()` 不带 strict 是既有语义（按最短序列截断），改动会变行为。
+# - E402：延迟导入是有意的（避免循环依赖 / 只在开启特性时 import 可选依赖）。
+# 注意：**BLE001 不豁免**。项目里 100+ 处 `except Exception` 都带
+# `# noqa: BLE001` 注释，那是有意逐处标注的；把它塞进全局 ignore 会让这些
+# noqa 全部变成「无用指令」（RUF100），反而制造 126 条噪声。
+ignore = [
+    "UP006", "UP035", "UP037", "B008",
+    "RUF001", "RUF002", "RUF003",
+    "S110", "S112", "S324", "S310", "S311", "S101",
+    "B905", "E402",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/roleplay/api/*" = ["B008"]
+# 测试里断言用 assert（S101）、pytest.raises 兜底宽异常（B017）、无需注解
+"tests/*" = ["S101", "B017", "ANN"]
+# 这两份词表必须**逐字节一致**（D1 裁决：byte_identical + 双向 sha256 校验，
+# 见 tests/test_relation_vocab_parity.py）。UP009 会删掉首行
+# `# -*- coding: utf-8 -*-`，直接破坏该契约，必须豁免。
+"src/roleplay/core/knowledge/relation_vocab.py" = ["UP009"]
+"src/compendium_rag/relation_vocab.py" = ["UP009"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true

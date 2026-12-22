@@ -1,0 +1,54 @@
+{
+  "dataset": "C:/Users/Lenovo/WorkBuddy/2026-07-27-16-45-03/roleplay-ai/data/eval_set_i/annotated.jsonl",
+  "note": "本地 339 集，gold=ref 块文本进 top3；非官方 300 题口径",
+  "cfg_notes": "adapter_* 是适配层专用旋钮（不动 KnowledgeBase.retrieve 的冻结口径）",
+  "config": {
+    "adapter_vector_enabled": true,
+    "vector_top": 30,
+    "adapter_vector_weight": 3.0,
+    "adapter_lex_weight": 4.0,
+    "adapter_rrf_k": 1,
+    "graph_weight": 1.0,
+    "embed_model": "bge-m3",
+    "chunks": 5280,
+    "index_rows": 5280
+  },
+  "variants": {
+    "gm_only_rrf": {
+      "n": 338,
+      "empty": 1,
+      "hit@3": 68,
+      "hit@3_pct": 20.1,
+      "hit@1": 37,
+      "hit@1_pct": 10.9,
+      "mrr": 0.1494
+    },
+    "gm_vec_k60": {
+      "n": 338,
+      "empty": 1,
+      "hit@3": 206,
+      "hit@3_pct": 60.9,
+      "hit@1": 120,
+      "hit@1_pct": 35.5,
+      "mrr": 0.467
+    },
+    "env_now": {
+      "n": 338,
+      "empty": 1,
+      "hit@3": 303,
+      "hit@3_pct": 89.6,
+      "hit@1": 250,
+      "hit@1_pct": 74.0,
+      "mrr": 0.8136
+    },
+    "env_now_no_vec": {
+      "n": 338,
+      "empty": 1,
+      "hit@3": 301,
+      "hit@3_pct": 89.1,
+      "hit@1": 269,
+      "hit@1_pct": 79.6,
+      "mrr": 0.8388
+    }
+  }
+}

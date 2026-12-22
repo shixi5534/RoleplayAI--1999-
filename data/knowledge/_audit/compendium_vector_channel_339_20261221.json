@@ -1,0 +1,33 @@
+{
+  "dataset": "C:/Users/Lenovo/WorkBuddy/2026-07-27-16-45-03/roleplay-ai/data/eval_set_i/annotated.jsonl",
+  "note": "本地 339 集，gold=ref 块文本进 top3；非官方 300 题口径",
+  "config": {
+    "adapter_vector_enabled": true,
+    "vector_top": 30,
+    "adapter_vector_weight": 3.0,
+    "vector_weight": 1.0,
+    "graph_weight": 1.0,
+    "rrf_k": 60,
+    "embed_model": "bge-m3",
+    "chunks": 5280,
+    "index_rows": 5280
+  },
+  "no_vector": {
+    "n": 338,
+    "empty": 1,
+    "hit@3": 68,
+    "hit@3_pct": 20.1,
+    "hit@1": 37,
+    "hit@1_pct": 10.9,
+    "mrr": 0.1494
+  },
+  "with_vector": {
+    "n": 338,
+    "empty": 1,
+    "hit@3": 206,
+    "hit@3_pct": 60.9,
+    "hit@1": 120,
+    "hit@1_pct": 35.5,
+    "mrr": 0.467
+  }
+}
