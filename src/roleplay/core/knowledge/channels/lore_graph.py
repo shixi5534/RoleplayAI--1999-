@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 
 from ..ports import RetrievalContext
-from .base import ChannelAdapter, ChannelOutcome, pick
+from .base import ChannelAdapter, ChannelOutcome
 
 
 class LoreGraphChannel(ChannelAdapter):

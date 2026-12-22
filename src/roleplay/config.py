@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 # ─────────────── LLM 端点本地性检测（唯一新增的检测逻辑） ───────────────
 # 口径（2026-09-19 按用户明确要求修正）：
 #   **只有 provider == "ollama"（真·本机推理引擎）才算「本地」。**
@@ -116,10 +115,6 @@ class Settings(BaseSettings):
     def llm_profile(self) -> LLMProfile:
         """全局端点生效参数（= llm_profile_for() 的无参快捷方式）。"""
         return self.llm_profile_for()
-
-    def llm_is_local(self) -> bool:
-        """当前全局 LLM 端点是否本地（供前端展示与日志）。"""
-        return is_local_llm_endpoint(self.llm_provider, self.llm_base_url)
 
     # ---- 情感 / Live2D ----
     enable_emotion: bool = True
@@ -426,6 +421,10 @@ class Settings(BaseSettings):
     graph_entity_link_threshold: float = Field(0.82, ge=0.0, le=1.0)  # 实体名向量链接阈值
     graph_ppr_damping: float = Field(0.85, ge=0.1, le=0.99)
     graph_ppr_max_iter: int = Field(50, ge=1, le=500)
+    # 关系脉络块独立预算。2026-12-21 实测（339 评测查询，lore 图谱 63 条命中）：
+    # 1200 只容 20/63 条命中渲染满 3 块（`graph_max_chunks=3`），1600→50、2000→55、
+    # 2200→63（全装下）。默认值保持 1200 不改（避免改变未显式配置的环境），
+    # 本机 .env 已设 2200；见 docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md。
     graph_context_max_chars: int = Field(1200, ge=0, le=20_000)  # 关系脉络块独立预算
     graph_extract_batch: int = Field(8, ge=1, le=64)  # 离线抽取并发
     graph_extract_max_tokens: int = Field(800, ge=64, le=32_768)  # 抽取 JSON 专用
@@ -438,7 +437,10 @@ class Settings(BaseSettings):
     compendium_enabled: bool = False
     compendium_dir: str = "./data/compendium_rag"  # 已构建库目录（graph.json/chunks.json/*.npz）
     # 单块原文均 ~918 字（实测 3695 块），沿用 graph_max_chunks=3 会因预算只装下 1 块，
-    # 故条数与预算各自独立：3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
+    # 故条数与预算各自独立：旧估算 3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
+    # ⚠ 2026-12-21 实测（增量后 5280 块）：均长 935、中位 1102、max 1637；三块总长
+    # p50=3164 / p90=3579 / max=3832 → 2800 只装得下 20.7% 查询的 3 块（267/338 丢第 3 块），
+    # 3600 容 91.4%，4000 容 100%。默认值保持 2800（零回归），本机 .env 已设 3600。
     compendium_max_chunks: int = Field(3, ge=0, le=20)
     compendium_context_max_chars: int = Field(2800, ge=0, le=20_000)
     # ---- 知识通道调度（各通道的统一超时预算）----
@@ -531,8 +533,25 @@ class Settings(BaseSettings):
     stt_backend_enabled: bool = False
     whisper_model: str = "base"  # faster-whisper 模型大小: tiny/base/small/medium/large-v3
     whisper_model_path: str = ""  # 本地模型目录路径（为空则用 faster-whisper 内置下载）
+    # STT 识别语言（对应 faster-whisper 的 language 参数）。
+    # "" = 自动检测（**默认，推荐**）；"en"/"zh"/"ja"… = 强制该语言。
+    #
+    # 为什么必须可配、且默认自动（2026-12-09 实测缺陷）：此前 stt.py 里
+    # language="zh" 是**写死**的，与 voice_language="en" 的默认配置互相矛盾。
+    # 实测喂英文音频（edge-tts 合成，en-US-AriaNeural）返回：
+    #   "转写语音识别，译试证。这是一个运输的诗词。这些人都不认识"
+    # 改成自动检测后逐字正确（language_probability=0.996）：
+    #   "The quick brown fox jumps over the lazy dog. This is a speech recognition test."
+    # 根因是 zh 强制 + 中文 initial_prompt 一起把英文音频"翻译"成了近音中文。
+    # 默认自动检测，从根上消除"配置语种与实际音频语种不一致"这类矛盾。
+    whisper_language: str = ""
+    # STT 领域热词引导（initial_prompt）。**必须与识别语种同语种**，
+    # 否则小模型会把跨语种 prompt 当成"要输出该语言"的强指令（见上）。
+    # 默认空 = 不引导（跨语种场景最安全）；确认只用单语种时再填以提升专名识别。
+    whisper_initial_prompt: str = ""
     tts_backend_enabled: bool = False
-    edge_tts_default_voice: str = "zh-CN-XiaoxiaoNeural"
+    # Edge-TTS 兜底音色，必须与 voice_language 默认值同语种（详见 docs/voice-desktop/）
+    edge_tts_default_voice: str = "en-US-AriaNeural"
     tts_default_format: str = "mp3"
     voice_request_timeout: float = Field(30.0, gt=0.0)  # 语音后端调用超时（秒）
 

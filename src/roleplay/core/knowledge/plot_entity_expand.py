@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """查询侧实体扩展：把「中文描述」补成「正典实体名」再检索。
 
 为什么需要（2026-09-17 实测）
@@ -50,7 +49,7 @@ class Identifier(Protocol):
 class NullIdentifier:
     """空后端：永远不产出实体（等价于功能关闭）。"""
 
-    def identify(self, query: str, names: list[str]) -> list[tuple[str, float]]:  # noqa: ARG002
+    def identify(self, query: str, names: list[str]) -> list[tuple[str, float]]:
         return []
 
 
@@ -81,7 +80,7 @@ class StaticMapIdentifier:
             if out:
                 self._map[norm(q)] = out
 
-    def identify(self, query: str, names: list[str]) -> list[tuple[str, float]]:  # noqa: ARG002
+    def identify(self, query: str, names: list[str]) -> list[tuple[str, float]]:
         return list(self._map.get(norm(query), []))
 
 
@@ -124,7 +123,7 @@ class LLMEntityIdentifier:
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         raw = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-        if "无" == raw.strip():
+        if raw.strip() == "无":
             return []
         parts = [x.strip() for x in raw.replace("，", ",").replace("、", ",").split(",")]
         return [(x, 1.0) for x in parts[: self.top_k] if x]

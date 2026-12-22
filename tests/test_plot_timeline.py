@@ -20,12 +20,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "src"))
 
-from plot_timeline import (  # noqa: E402
+from plot_timeline import (
     SCHEMA,
-    check_timeline,
     corpus_stats,
     load_corpus,
-    load_timeline,
     sort_story,
     sort_version,
 )

@@ -64,14 +64,14 @@ os.environ["ROLEPLAY_VOICE_AUDIO8_BASE_URL"] = ""
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+import pytest
+from fastapi.testclient import TestClient
 
-from roleplay.config import get_settings  # noqa: E402
-from roleplay.core.emotion.detector import KeywordEmotionDetector  # noqa: E402
-from roleplay.core.llm.mock import MockLLMProvider  # noqa: E402
-from roleplay.core.rag.memory import InMemoryVectorStore  # noqa: E402
-from roleplay.core.orchestrator import ChatOrchestrator  # noqa: E402
+from roleplay.config import get_settings
+from roleplay.core.emotion.detector import KeywordEmotionDetector
+from roleplay.core.llm.mock import MockLLMProvider
+from roleplay.core.orchestrator import ChatOrchestrator
+from roleplay.core.rag.memory import InMemoryVectorStore
 
 
 @pytest.fixture
@@ -102,9 +102,72 @@ def orchestrator():
 
 @pytest.fixture
 def client():
-    from roleplay.api.deps import build_orchestrator
     from roleplay.main import app
 
     # TestClient 上下文会触发 lifespan，自动把编排器装配进 app.state
     with TestClient(app) as c:
         yield c
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 真实语料的 session 级缓存（审查 P2-6）
+# ══════════════════════════════════════════════════════════════════════
+# 实测：全量测试约 3.5 分钟，最慢的 12 个用例全是加载 20 MB+ 真实语料/图谱的
+# 集成用例（单个 5–11 秒）。它们此前各自构造 registry，同一份 JSON 被反复
+# 解析。这里提供 session 级只读缓存，各用例共享一次解析结果。
+#
+# 注意：**只读**。用例拿到的是同一个对象，不得就地修改（要改请自行 deepcopy
+# 或用 tmp_path 另建）。缺数据时 skip，保持「离线可跑」。
+
+@pytest.fixture(scope="session")
+def plot_graph_data_dir():
+    """真实剧情语料/图谱所在目录（缺失则跳过整组集成用例）。"""
+    from pathlib import Path
+
+    d = Path(__file__).resolve().parent.parent / "data" / "knowledge"
+    if not d.is_dir():
+        pytest.skip(f"缺少真实语料目录：{d}")
+    return d
+
+
+@pytest.fixture(scope="session")
+def shared_plot_registry(plot_graph_data_dir):
+    """共享的 PlotGraphRegistry（session 级，只解析一次图谱 JSON）。
+
+    实测收益：test_plotrag_m0_verification / test_plotrag_optimization /
+    test_plot_graph_retrieval_live 三个文件合计要构造 10+ 次 registry，
+    共享后重复解析全部消除。
+    """
+    from roleplay.core.knowledge.plot_graph import PlotGraphRegistry
+
+    lore = plot_graph_data_dir.parent / "lore"
+    registry = PlotGraphRegistry(
+        corpus_dir=str(plot_graph_data_dir),
+        graph_dir=str(plot_graph_data_dir),
+        alias_dir=str(lore) if lore.is_dir() else str(plot_graph_data_dir),
+    )
+    return registry
+
+
+def pytest_collection_modifyitems(config, items):
+    """`live` 标记默认排除（审查 P2-6）。
+
+    报告建议：「把真实数据集成测试用 `pytest -m live` 标记，默认 CI 只跑单元测试」。
+    这类用例的问题不是「不该跑」，而是它们的断言依赖**墙钟时间**或外部服务，
+    在开发机有其它负载时必然抖动——本机实测同一个检索护栏用例：
+    空载 p95=160ms（护栏 1500ms），但全量 pytest 期间整轮从 217s 拉长到
+    415–541s，该用例偶发超时。这类抖动属测量环境，不是代码退化。
+
+    约定：
+    - 默认（不传 -m）：跳过 live，保证 `pytest` 结果稳定可复现；
+    - `pytest -m live`：只跑 live；
+    - `pytest -m "not live"`：显式表达同一意图（与默认一致）。
+    """
+    if config.getoption("-m"):
+        return  # 用户显式给了 -m，尊重其选择
+    skip_live = pytest.mark.skip(
+        reason="live 用例需空载环境（墙钟阈值/外部服务），显式 `pytest -m live` 运行"
+    )
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip_live)

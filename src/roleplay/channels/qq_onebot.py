@@ -144,7 +144,7 @@ class QQChannel:
                     e.code, e.reason, msg_count,
                 )
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 # 同样脱敏：读取期异常（含 InvalidURI/握手失败回显）也可能带完整 URL
                 logger.warning(
                     "QQ WS 读取异常，已收消息=%d：%s",
@@ -297,7 +297,7 @@ class QQChannel:
         try:
             res = await self.orch.run(req)
             return res.response.reply, res.response.emotion
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
             logger.exception("QQ 渠道调用 Orchestrator 失败")
             return "（暂时无法回复，请稍后再试）", None
 
@@ -408,7 +408,7 @@ class QQChannel:
         if fut is not None:
             try:
                 return await asyncio.wait_for(fut, timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self._pending.pop(echo, None)
                 return None
         return None
@@ -469,7 +469,7 @@ class QQChannel:
                 segments=segments,
                 wait_response=True,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("QQ 语音发送异常，降级文字")
             return False
         status = (resp or {}).get("status")

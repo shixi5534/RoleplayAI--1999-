@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """OllamaEmbedder 连接复用的回归测试（P0 性能修复的护栏）。
 
 背景（2026-12-01 实测）
@@ -42,7 +41,9 @@ def emb() -> OllamaEmbedder:
 def test_sync_path_reuses_one_client(emb, monkeypatch):
     """同步路径多次调用只应创建一个 httpx.Client。
 
-    这是本次修复的核心断言：历史上每次调用都会新建（测试会看到 3 个不同 id）。
+    这是连接池修复的核心断言：历史上每次调用都会新建（测试会看到 3 个不同 id）。
+    注：查询嵌入现在还有短期结果缓存（审查：同轮复用），所以这里用**不同文本**
+    触发三次真实调用，才能验证「连接池复用」本身而不是被缓存短路。
     """
     seen: list[int] = []
 
@@ -52,11 +53,25 @@ def test_sync_path_reuses_one_client(emb, monkeypatch):
 
     monkeypatch.setattr(emb, "_scall_with", fake_scall_with)
 
-    for _ in range(3):
-        emb.embed_query("海盗船上的歌手是谁")
+    for i in range(3):
+        emb.embed_query(f"海盗船上的歌手是谁-{i}")
 
-    assert len(seen) == 3, "三次查询应各走一次 _scall_with"
+    assert len(seen) == 3, "三次不同查询应各走一次 _scall_with"
     assert len(set(seen)) == 1, "三次查询必须复用同一个 httpx.Client（修复前会是 3 个）"
+
+
+def test_same_query_reuses_result_without_second_call(emb, monkeypatch):
+    """同一文本重复查询命中缓存：只发一次请求（审查：同轮复用）。"""
+    seen: list[int] = []
+
+    def fake_scall_with(texts, client):
+        seen.append(id(client))
+        return [[0.0] * 8 for _ in texts]
+
+    monkeypatch.setattr(emb, "_scall_with", fake_scall_with)
+    for _ in range(3):
+        emb.embed_query("同一句话")
+    assert len(seen) == 1
 
 
 def test_sync_client_is_sync_not_async(emb):

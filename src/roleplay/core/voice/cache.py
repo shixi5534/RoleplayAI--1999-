@@ -263,7 +263,7 @@ def reference_digest_from(profiles, params: _ParamsView) -> str:
 
 __all__ = [
     "SynthesisCache",
-    "voice_label",
-    "reference_digest_from",
     "VoiceEngineError",
+    "reference_digest_from",
+    "voice_label",
 ]

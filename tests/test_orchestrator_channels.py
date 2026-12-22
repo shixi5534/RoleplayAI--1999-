@@ -28,8 +28,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.knowledge.channels.compendium import CompendiumChannel
 from roleplay.core.knowledge.channels.lore_graph import LoreGraphChannel
@@ -434,7 +432,7 @@ def test_registry_itself_blowing_up_does_not_escape():
     lore, plot, graph, cmprag = _fixtures()
 
     class _ExplodingRegistry(ChannelRegistry):
-        async def retrieve(self, ctx):  # noqa: D401
+        async def retrieve(self, ctx):
             raise RuntimeError("registry 崩了")
 
     reg = _ExplodingRegistry(default_enabled=DEFAULT_ENABLED)
@@ -565,7 +563,7 @@ def _full_prompt(orch: ChatOrchestrator) -> str:
     `layers` 里，system_prompt 只留核心人设。不拼上的话，"两块内容不同"会假通过。
     """
     req = ChatRequest(session_id="s", message="打雷了怎么办", character_id="x")
-    system_prompt, _emotion, _cid, layers = _run(orch._prepare_full(req))
+    system_prompt, _emotion, _cid, layers, _memory_turns = _run(orch._prepare_full(req))
     if layers is None:
         return system_prompt
     return "\n<<BLOCK>>\n".join(list(layers.system_blocks) + [layers.user_prefix or ""])

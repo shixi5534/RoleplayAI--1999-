@@ -38,7 +38,7 @@ _edge_tts = None
 
 def _get_edge_tts():
     """延迟导入 edge-tts，避免未安装时启动报错。"""
-    global _edge_tts  # noqa: PLW0603
+    global _edge_tts
     if _edge_tts is None:
         try:
             import edge_tts
@@ -152,6 +152,61 @@ def _validate_voice(voice: str) -> None:
     raise RuntimeError(f"TTS 合成失败：无效的 voice_id '{v}'")
 
 
+#: 音色 ID 的语种前缀 → 该音色能读的语种集合。
+#:
+#: ## 为什么需要这个护栏（2026-12-08 实机实测）
+#:
+#: edge-tts 在「音色语种 ≠ 文本语种」时**不报错、直接返回空音频**，
+#: 表现为 `NoAudioReceived: No audio was received`。经三次重试后被上层
+#: 归为"可重试的引擎故障"，最终 `/voice/synthesize` 返回 503
+#: 「全部引擎均失败」，日志里看不出任何"配置不对"的线索。
+#:
+#: 实测对照（`zh-CN-XiaoxiaoNeural` / `en-US-AriaNeural`）：
+#:
+#: ==========================  ==========  ===================================
+#: 音色                          文本          结果
+#: ==========================  ==========  ===================================
+#: en-US-AriaNeural            英文         ✅ 11376 bytes
+#: zh-CN-XiaoxiaoNeural        中文         ✅ 9936 bytes
+#: **en-US-AriaNeural**        **中文**      ❌ NoAudioReceived（空音频）
+#: zh-CN-XiaoxiaoNeural        英文         ✅ 9216 bytes（能读，带口音）
+#: ==========================  ==========  ===================================
+#:
+#: 注意最后一行：中文音色读英文**可以**，英文音色读中文**不行**——
+#: 所以这不是对称限制，不能只判"语种必须相等"。
+#:
+#: 本仓库的实际后果：`.env` 写 `ROLEPLAY_VOICE_LANGUAGE=en`（角色设定是英语），
+#: 于是 `resolve_params` 把音色选成 `en-US-AriaNeural`；而角色台词是中文，
+#: 每次合成必然 503。**这不是网络问题，是配置与内容的语种冲突。**
+#:
+#: 护栏策略：**只在"英文音色 + 含中日韩字符的文本"这一确定会失败的组合**上报错，
+#: 并给出可操作的提示（改 language 或改文本）。其余组合一律放行——
+#: 宁可少拦，也不要误杀"中文音色读英文"这类能用的组合。
+_ASCII_VOICE_LANGS = ("en-", "en_")
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+
+def _check_voice_text_language(voice: str, text: str) -> None:
+    """英文音色 + CJK 文本 → 提前抛**不可重试**的明确错误。
+
+    见 `_ASCII_VOICE_LANGS` 的实测表：这个组合 edge-tts 必然返回空音频，
+    而重试三次 + 上层归因为"引擎故障"后，用户只看到「全部引擎均失败」，
+    完全无法自行定位。这里提前拦住并说清原因。
+    """
+    v = (voice or "").strip().lower()
+    if not v.startswith(_ASCII_VOICE_LANGS):
+        return
+    if not _CJK_RE.search(text or ""):
+        return
+    raise RuntimeError(
+        f"TTS 语种不匹配：音色 '{voice}' 是英文音色，但文本含中日韩字符，"
+        "edge-tts 对这类组合会返回空音频（表现为「No audio was received」）。"
+        "解决办法：把 ROLEPLAY_VOICE_LANGUAGE 改为 zh（或对应语种）以选用中文音色，"
+        "或把待合成文本换成英文。"
+    )
+
+
 def _split_long_text(text: str, max_chars: int = _TEXT_CHUNK_MAX_CHARS) -> list[str]:
     """超长文本按标点边界切分，返回片段列表。
 
@@ -260,6 +315,9 @@ async def synthesize_speech(
     )
     # 第8轮优化：无效 voice 预校验，避免空跑重试
     _validate_voice(params["voice"])
+    # 2026-12-08：语种不匹配预校验（英文音色 + CJK 文本必然空音频，
+    # 重试三次后只报「全部引擎均失败」，用户无法定位。见该函数文档的实测表）
+    _check_voice_text_language(params["voice"], clean_text)
 
     # 第8轮优化：超长文本预切分，规避底层请求长度限制
     segments = _split_long_text(clean_text)
@@ -295,7 +353,7 @@ async def synthesize_speech(
                 # 第8轮优化：确定性参数错误（如 Invalid voice / Invalid pitch）——
                 # 重试 3 次必然同样失败，直接抛出不消耗重试
                 raise RuntimeError(f"TTS 参数错误: {e}") from e
-            except (asyncio.TimeoutError, ConnectionError, RuntimeError) as e:
+            except (TimeoutError, ConnectionError, RuntimeError) as e:
                 if attempt < _TTS_MAX_RETRIES:
                     wait_sec = 1.5 * attempt
                     logger.warning(
@@ -320,7 +378,7 @@ async def synthesize_speech(
         yield audio
 
         # 第3轮优化：写入缓存（LRU 策略，按条数 + 总字节双重上限淘汰）
-        global _tts_cache_bytes  # noqa: PLW0603
+        global _tts_cache_bytes
         with _tts_cache_lock:
             while (
                 _tts_cache

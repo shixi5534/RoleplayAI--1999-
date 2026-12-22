@@ -65,11 +65,11 @@ _MAX_TEXT_CHARS = MAX_TEXT_CHARS
 
 __all__ = [
     "VOICE_PLANS",
-    "VoicePlan",
+    "_MAX_TEXT_CHARS",
     "EffectiveParams",
+    "VoicePlan",
     "VoiceService",
     "resolve_plan",
-    "_MAX_TEXT_CHARS",
 ]
 
 
@@ -769,6 +769,23 @@ class VoiceService:
                     fallback_reason=f"{chain[0]} 失败后回退（{last_error}）",
                 )
             return result
+
+        # 全部引擎失败：除了抛出（前端会弹 toast），还要上报给 /health。
+        #
+        # 为什么必须上报（2026-12-09 实测）：Audio8 服务没启动时，
+        # `/voice/tts` 恒返回 503「全部引擎均失败」，但 `/health` 一直是
+        # `degraded_total=0`——语音挂掉这件事**在运维面上完全不可见**。
+        # 这就是 degrade 模块存在的意义（见 core/degrade.py 的模块 docstring：
+        # 「故障发生了，但没有可观测的迹象」），语音路径之前是漏网的一处。
+        from ..degrade import degrade
+
+        degrade(
+            logger,
+            "voice.synthesize",
+            last_error,
+            detail="全部 TTS 引擎失败（检查 ROLEPLAY_VOICE_ENGINE 与推理服务是否已启动）",
+            always_log=True,
+        )
 
         raise VoiceEngineError(
             f"全部引擎均失败：{last_error}" if last_error else "没有可用 TTS 引擎",

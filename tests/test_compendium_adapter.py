@@ -23,21 +23,21 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from roleplay.core.knowledge.compendium_adapter import (  # noqa: E402
+from roleplay.core.knowledge.compendium_adapter import (
     GATE_OTHER_MIN_MENTIONS,
     SCORE_BASE,
     SCORE_SPAN,
     CompendiumSearcher,
     role_names_from_card,
 )
-from roleplay.core.persona_prompt import (  # noqa: E402
+from roleplay.core.persona_prompt import (
     BUDGETED_SCORE_GROUPS,
     MIN_CONTEXT_SCORE,
     _score_group,
     build_cmprag_context,
     build_roleplay_prompt,
 )
-from roleplay.core.rag.base import RetrievedChunk  # noqa: E402
+from roleplay.core.rag.base import RetrievedChunk
 
 
 # ── stub：只实现适配层实际用到的那几个成员 ──
@@ -89,16 +89,16 @@ class _Retriever:
         self._link_result = link_result
         self._fused_order = fused_order
 
-    def link(self, query, top_k=6, threshold=0.0):  # noqa: ARG002
+    def link(self, query, top_k=6, threshold=0.0):
         return list(self._link_result)
 
-    def graph_channel(self, seeds, damping=0.85, max_iter=50, max_edges=30):  # noqa: ARG002
+    def graph_channel(self, seeds, damping=0.85, max_iter=50, max_edges=30):
         return {cid: 1.0 / (i + 1) for i, cid in enumerate(self._fused_order)}, []
 
-    def mention_channel(self, seeds, per_entity=3):  # noqa: ARG002
+    def mention_channel(self, seeds, per_entity=3):
         return {}
 
-    def rrf_fuse(self, channels, k=60, weights=None, top_n=20):  # noqa: ARG002
+    def rrf_fuse(self, channels, k=60, weights=None, top_n=20):
         return [_Evidence(cid, 1.0 / (i + 1)) for i, cid in enumerate(self._fused_order)][:top_n]
 
 

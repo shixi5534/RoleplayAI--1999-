@@ -27,9 +27,9 @@ import re
 import sqlite3
 import unicodedata
 from pathlib import Path
-from typing import Callable, List
+from typing import List
 
-from .ingest import chunk_text, _fetch_text
+from .ingest import _fetch_text, chunk_text
 from .security_utils import safe_local_path, safe_url
 from .vector_store import KnowledgeBase
 
@@ -122,7 +122,7 @@ def _load_pdf(path: Path) -> str:
     """PDF → 按页提取正文（pypdf）。缺失依赖时报清晰错误。"""
     try:
         from pypdf import PdfReader
-    except ImportError as exc:  # noqa: BLE001
+    except ImportError as exc:
         raise RuntimeError(
             "需要 pypdf 才能导入 PDF，请执行：pip install pypdf"
         ) from exc
@@ -143,7 +143,7 @@ def _load_docx(path: Path) -> str:
     """DOCX → 段落 + 表格文本（python-docx）。缺失依赖时报清晰错误。"""
     try:
         from docx import Document
-    except ImportError as exc:  # noqa: BLE001
+    except ImportError as exc:
         raise RuntimeError(
             "需要 python-docx 才能导入 DOCX，请执行：pip install python-docx"
         ) from exc
@@ -322,7 +322,7 @@ def ingest_sqlite(
         raise ValueError("query 仅允许 SELECT 语句")
     if table and not re.fullmatch(r"[A-Za-z0-9_]+", table):
         raise ValueError("非法表名")
-    sql = query or f"SELECT * FROM {table}"
+    sql = query or f"SELECT * FROM {table}"  # noqa: S608  (见下：table/query 都已严格校验)
     conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
     try:
         conn.row_factory = sqlite3.Row

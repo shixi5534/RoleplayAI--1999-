@@ -95,18 +95,17 @@ def test_assert_public_url_blocks_metadata():
 # 决定」时调用它（策略与 api 层既有校验器逐条一致，**刻意不改**——环回与
 # RFC1918 是有意放行，用于本地/内网 Ollama 部署）。
 # ===========================================================================
-from roleplay.config import Settings as _Settings  # noqa: E402
-from roleplay.core.llm.endpoint_guard import (  # noqa: E402
+from roleplay.config import Settings as _Settings
+from roleplay.core.llm.endpoint_guard import (
     is_llm_base_url_allowed,
     validate_llm_base_url,
 )
-from roleplay.core.llm.factory import (  # noqa: E402
-    aclose_global_llm,
+from roleplay.core.llm.factory import (
     build_llm_from_config,
     reset_global_llm,
 )
-from roleplay.errors import EndpointNotAllowedError  # noqa: E402
-from roleplay.models.chat import LLMOverride  # noqa: E402
+from roleplay.errors import EndpointNotAllowedError
+from roleplay.models.chat import LLMOverride
 
 # ── 允许清单（防误伤：这些必须继续可用）──
 _ALLOWED_URLS = [

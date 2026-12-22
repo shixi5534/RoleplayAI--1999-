@@ -266,3 +266,97 @@ def test_path_is_importable_constant():
     text = src.read_text(encoding="utf-8")
     assert "_CHAR_BUDGET = 120_000" in text
     assert "max_total_chars" in text
+
+
+# ═════════════════ 审查 P1-1：沉淀游标改时间戳锚定 ═════════════════
+class TestGetHistorySince:
+    """`get_history_since` 的契约：不受头部截断影响、同 ts 不丢消息。"""
+
+    def test_returns_only_messages_after_ts(self):
+        sm = SessionMemory(persist_dir=None)
+        sm.append_many("s", [("user", "第一轮"), ("assistant", "回复一")])
+        msgs, last_ts = sm.get_history_since("s", 0.0)
+        assert [m["content"] for m in msgs] == ["第一轮", "回复一"]
+        assert last_ts > 0
+        # 同一游标再取 → 无新消息
+        again, same_ts = sm.get_history_since("s", last_ts)
+        assert again == [] and same_ts == last_ts
+
+    def test_cursor_survives_head_trim(self):
+        """核心回归：游标是时间戳，头部被 _trim 删掉后仍能取到新消息。
+
+        旧实现用列表下标，`_turn_counts` 达 42 轮后 `history[cursor:]` 恒为空，
+        长期记忆与画像提取永久静默停止（审查 P1-1）。
+        """
+        sm = SessionMemory(persist_dir=None)  # 默认 40 轮上限
+        cursor = 0.0
+        seen_turns: list[int] = []
+        for turn in range(1, 61):
+            sm.append_many("s", [("user", f"u{turn}"), ("assistant", f"a{turn}")])
+            hist = sm.get_history("s")
+            # 模拟「每 6 轮沉淀一次」
+            if turn % 6 == 0:
+                msgs, cursor = sm.get_history_since("s", cursor)
+                seen_turns.append(len(msgs))
+                assert msgs, f"第 {turn} 轮沉淀拿不到任何新消息（游标越界）"
+        # 每 6 轮应恰好拿到 12 条（6 轮 × 2 条），无论历史是否已被截断
+        assert seen_turns == [12] * 10, f"沉淀条数漂移：{seen_turns}"
+
+    def test_same_ts_messages_are_not_skipped(self, monkeypatch):
+        """同 ts 的消息不会被游标跳过（> 过滤 + 单调 ts 钳制的组合契约）。"""
+        sm = SessionMemory(persist_dir=None)
+        fixed = 1_700_000_000.0
+        monkeypatch.setattr("roleplay.core.session_memory.time.time", lambda: fixed)
+        sm.append_many("s", [("user", "一"), ("assistant", "二")])
+        msgs, cursor = sm.get_history_since("s", 0.0)
+        assert len(msgs) == 2
+        # 时钟不前进时继续写，新消息 ts 必须严格大于游标
+        sm.append_many("s", [("user", "三"), ("assistant", "四")])
+        msgs2, cursor2 = sm.get_history_since("s", cursor)
+        assert [m["content"] for m in msgs2] == ["三", "四"]
+        assert cursor2 > cursor
+
+    def test_cursor_messages_are_openai_shape(self):
+        sm = SessionMemory(persist_dir=None)
+        sm.append("s", "user", "你好")
+        msgs, _ = sm.get_history_since("s", 0.0)
+        assert msgs == [{"role": "user", "content": "你好"}]
+
+
+class TestCursorPersistence:
+    """游标随会话落盘：重启不重复沉淀（审查 P1-1 附带项）。"""
+
+    def test_cursor_round_trips(self, tmp_path):
+        sm = SessionMemory(persist_dir=tmp_path)
+        sm.save_cursor("s", {"consolidated_ts": 123.5, "profile_ts": 99.0})
+        assert sm.get_cursor("s") == {"consolidated_ts": 123.5, "profile_ts": 99.0}
+
+    def test_cursor_file_survives_reload(self, tmp_path):
+        sm = SessionMemory(persist_dir=tmp_path)
+        sm.append_many("s", [("user", "u"), ("assistant", "a")])
+        _, ts = sm.get_history_since("s", 0.0)
+        sm.save_cursor("s", {"consolidated_ts": ts, "profile_ts": ts})
+        # 新实例（模拟重启）应读到同一游标，而不是从 0 重新沉淀全部历史
+        sm2 = SessionMemory(persist_dir=tmp_path)
+        assert sm2.get_cursor("s")["consolidated_ts"] == ts
+        msgs, _ = sm2.get_history_since("s", sm2.get_cursor("s")["consolidated_ts"])
+        assert msgs == []
+
+    def test_cursor_file_not_loaded_as_session(self, tmp_path):
+        """游标/摘要文件绝不能被当成会话数组加载。"""
+        sm = SessionMemory(persist_dir=tmp_path)
+        sm.save_cursor("s", {"consolidated_ts": 5.0})
+        sm2 = SessionMemory(persist_dir=tmp_path)
+        assert sm2.get_history("s") == []
+
+    def test_clear_removes_cursor(self, tmp_path):
+        sm = SessionMemory(persist_dir=tmp_path)
+        sm.save_cursor("s", {"consolidated_ts": 5.0})
+        sm.clear("s")
+        assert not (tmp_path / "s.cursor.json").exists()
+        assert sm.get_cursor("s") == {}
+
+    def test_corrupt_cursor_returns_empty(self, tmp_path):
+        sm = SessionMemory(persist_dir=tmp_path)
+        (tmp_path / "s.cursor.json").write_text("{not json", encoding="utf-8")
+        assert sm.get_cursor("s") == {}

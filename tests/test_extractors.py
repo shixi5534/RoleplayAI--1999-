@@ -1,15 +1,12 @@
 """画像提取器测试：规则类型映射 / 否定→correction / LLM 三级解析 / 组合降级。"""
 import asyncio
 
-import pytest
-
 from roleplay.core.knowledge.extractors import (
     LLMProfileExtractor,
     RuleProfileExtractor,
     build_profile_extractors,
     extract_profile_entries,
 )
-from roleplay.core.knowledge.profile_models import ProfileEntry
 from roleplay.core.llm.mock import MockLLMProvider
 
 

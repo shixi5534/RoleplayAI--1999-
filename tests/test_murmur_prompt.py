@@ -19,13 +19,13 @@ from pathlib import Path
 
 import pytest
 
+from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.persona_prompt import (
     build_murmur_block,
     build_roleplay_messages,
     build_roleplay_prompt,
 )
-from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.rag.memory import InMemoryVectorStore
 from roleplay.models.chat import ChatRequest
 

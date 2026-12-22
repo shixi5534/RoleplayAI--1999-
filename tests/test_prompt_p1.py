@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from roleplay.core import orchestrator as orchestrator_module
+from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.llm.openai_like import _build_messages
 from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.persona_prompt import (
@@ -30,7 +31,6 @@ from roleplay.core.quality_guard import (
     quality_retry_hint,
 )
 from roleplay.core.rag.base import RetrievedChunk
-from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.rag.memory import InMemoryVectorStore
 from roleplay.models.character import CharacterCard
 from roleplay.models.chat import ChatRequest

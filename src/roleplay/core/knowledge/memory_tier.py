@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from typing import Iterable, List
+from typing import List
 
 from ..types import RetrievedChunk
 from .vector_store import KnowledgeBase
@@ -99,15 +99,56 @@ class LongTermMemory:
         entries: [{"type","content","subject","predicate","object",
                    "importance","confidence","occurred_round"}]
         text = 单句事实（content），meta 承载结构化字段；旧整段条目照常可检索。
+
+        ## 去重（2026-12-08 实机实测后补）
+
+        旧实现**完全不去重**，每次都盲目 `aadd`。实测后果：同一句
+        「我最喜欢的颜色是深蓝色」在 events 命名空间里存了 **2 份**，
+        「我讨厌下雨天，会头疼」也是 2 份 —— 因为我做了两轮 6 轮对话
+        （一轮是 `memtest-*`，一轮是 `memfix-*`），两轮的**相同用户输入**
+        各被沉淀一次。
+
+        为什么这在生产里更严重：用户会反复说同一件事（"我是夜班护士"可能
+        一周说三次）。每说一次就多一份重复，而长期记忆检索是 top-k 稀缺
+        资源（默认 `top_k=3`）——**三份重复就能把三条不同的真记忆全挤掉**。
+        这不是"浪费存储"，是**直接损害记忆召回质量**。
+
+        去重判据：`(namespace, text.strip())` 已存在则跳过。
+        - 只按文本去重、不按 `occurred_round`：同一件事在不同轮次重申，
+          语义上仍是同一条记忆（保留首次即可，时间由 meta.ts 记录）。
+        - 跨**会话**去重（同一角色）：这正是长期记忆的定义——角色该记得
+          "用户叫阿澈"，而不是"memtest 会话里用户叫阿澈"。
+        - 不跨**角色**去重：namespace 已按 character_id 隔离。
+
+        实现上先读该命名空间现有的全部文本（`list_items` 已在
+        `UserProfile` 里用于同目的，条目数受上限约束、成本可控）。
         """
         if not entries:
             return 0
+        ns = self._ns_for(character_id)
+
+        # 先取现有文本集合用于去重（跨会话、同角色）
+        existing: set[str] = set()
+        try:
+            for it in self._kb.list_items(ns):
+                t = str(it.get("text") or "").strip()
+                if t:
+                    existing.add(t)
+        except Exception as exc:  # noqa: BLE001 —— 去重失败不该阻断写入
+            logger.warning("长期记忆去重读取失败，本轮按全新增写入：%s", exc)
+
         texts: List[str] = []
         metas: List[dict] = []
+        skipped = 0
         for e in entries:
             content = str(e.get("content", "") or "").strip()
             if not content:
                 continue
+            # 本轮内重复 + 与已有记忆重复，都跳过
+            if content in existing:
+                skipped += 1
+                continue
+            existing.add(content)          # 防同一批次里的自我重复
             texts.append(content)
             metas.append(
                 {
@@ -123,15 +164,26 @@ class LongTermMemory:
                 }
             )
         if not texts:
+            if skipped:
+                logger.debug("长期记忆去重：%d 条已存在，本轮无新增", skipped)
             return 0
-        ns = self._ns_for(character_id)
         ids = await self._kb.aadd(texts, metadatas=metas, namespace=ns)
+        if skipped:
+            logger.debug("长期记忆去重：跳过 %d 条已存在，新写入 %d 条", skipped, len(ids))
         return len(ids)
 
     async def retrieve(self, query: str, top_k: int = 3, character_id: str | None = None) -> List[RetrievedChunk]:
         """检索长期记忆，按 相似度 × 时间衰减 × 重要性 综合排序。异步。
 
         仅检索当前角色（events:<character_id>）的长期记忆，跨角色不串台。
+
+        2026-12-21 修（注入层排序被撤销）：旧实现把综合分 ``eff`` 只用于**排序**，
+        没有写回 ``chunk.score``。注入层 ``persona_prompt._filter_chunks`` 随后
+        按 ``c.score``（原始余弦）做 0.85 相对门并重排——于是
+        「相似度×衰减×重要性」的重排被**原样撤销**，且低原始分的近期记忆会被
+        相对门整条砍掉（实测：`[新记忆 eff高 raw=0.70, 旧记忆 raw=0.90]` 过滤后
+        只剩旧记忆）。现在把 ``eff`` 写回 ``chunk.score``（保留 4 位小数），
+        使注入层的门与重排都基于同一「有效分」尺度。
         """
         ns = self._ns_for(character_id)
         raw = await self._kb.asearch(
@@ -148,6 +200,7 @@ class LongTermMemory:
             decay = math.exp(-self._lam * age_days)
             imp = float(c.metadata.get("importance", 1.0))
             eff = c.score * decay * (0.5 + 0.5 * imp)
+            c.score = round(eff, 4)
             scored.append((eff, c))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [c for _, c in scored[:top_k]]

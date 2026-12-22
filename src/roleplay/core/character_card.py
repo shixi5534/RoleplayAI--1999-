@@ -3,7 +3,6 @@ import logging
 
 from ..models.character import CharacterCard
 from ..models.prompt_config import (
-    ALL_FIELDS,
     CARD_FIELDS,
     PromptConfig,
 )

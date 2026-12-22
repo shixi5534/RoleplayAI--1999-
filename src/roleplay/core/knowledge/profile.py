@@ -294,7 +294,12 @@ class UserProfile:
 
     # ── 检索：importance × 置信 × 时间衰减 综合排序（ADR-5） ──
     async def retrieve(self, query: str, top_k: int | None = None) -> list[RetrievedChunk]:
-        """按 query 检索画像，eff = score × exp(-λ·age) × (0.5+0.5·imp) × (0.5+0.5·conf)。"""
+        """按 query 检索画像，eff = score × exp(-λ·age) × (0.5+0.5·imp) × (0.5+0.5·conf)。
+
+        2026-12-21 修：``eff`` 以前只用于排序、不写回 ``chunk.score``，注入层
+        ``persona_prompt._filter_chunks`` 会按原始余弦做相对门 + 重排，把
+        重要性/置信/时间衰减的重排撤销并把低原始分条目砍掉。现在写回 ``eff``。
+        """
         k = top_k or self._top_k
         raw = await self._kb.asearch(
             query, top_k=k * 4, namespaces=[self._ns], min_score=0.0
@@ -311,6 +316,7 @@ class UserProfile:
             imp = float(c.metadata.get("importance", 0.5))
             conf = float(c.metadata.get("confidence", 0.5))
             eff = c.score * decay * (0.5 + 0.5 * imp) * (0.5 + 0.5 * conf)
+            c.score = round(eff, 4)
             scored.append((eff, c))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [c for _, c in scored[:k]]

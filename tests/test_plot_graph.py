@@ -10,8 +10,6 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from roleplay.core.knowledge.graph_store import GraphStore
 from roleplay.core.knowledge.plot_corpus import (
     PlotCorpus,
@@ -20,14 +18,14 @@ from roleplay.core.knowledge.plot_corpus import (
     plot_namespace,
 )
 from roleplay.core.knowledge.plot_graph import (
-    PlotGraphRetriever,
     PlotGraphRegistry,
+    PlotGraphRetriever,
     build_plot_graph,
     is_noise_entity,
     load_alias_table,
     mine_entity_candidates,
-    rescue_noise_entity,
     prompt_for_lang,
+    rescue_noise_entity,
 )
 from roleplay.core.persona_prompt import build_plot_context, build_roleplay_prompt
 from roleplay.core.rag.base import RetrievedChunk
@@ -243,14 +241,15 @@ def test_prompt_includes_plot_block_when_provided():
 
 def test_orchestrator_plot_path_isolated_and_optional():
     """剧情层关闭 → 不注入；开启 → 注入；且 lore 检索结果不受影响。"""
-    from roleplay.core.orchestrator import ChatOrchestrator
-    from roleplay.core.llm.mock import MockLLMProvider
-    from roleplay.core.rag.memory import InMemoryVectorStore
-    from roleplay.core.emotion.detector import KeywordEmotionDetector
-    from roleplay.core.knowledge.plot_corpus import PlotCorpus
-    from roleplay.core.knowledge.graph_store import GraphStore
-    from roleplay.models.chat import ChatRequest
     import tempfile
+
+    from roleplay.core.emotion.detector import KeywordEmotionDetector
+    from roleplay.core.knowledge.graph_store import GraphStore
+    from roleplay.core.knowledge.plot_corpus import PlotCorpus
+    from roleplay.core.llm.mock import MockLLMProvider
+    from roleplay.core.orchestrator import ChatOrchestrator
+    from roleplay.core.rag.memory import InMemoryVectorStore
+    from roleplay.models.chat import ChatRequest
 
     tmp = Path(tempfile.mkdtemp(prefix="plot_orch_"))
     root = tmp / "视频文案"

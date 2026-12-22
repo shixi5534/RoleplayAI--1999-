@@ -33,6 +33,7 @@ from typing import List
 import httpx
 
 from ...config import Settings, get_settings
+from ..net_local import normalize_local_url
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +442,11 @@ def build_embedder(settings: Settings | None = None) -> EmbedderPort:
         # llm_base_url 常带 OpenAI 兼容后缀 /v1，但 /api/embed 是 Ollama 原生接口，
         # 直接拼接会得到 /v1/api/embed → 404，这里剥离后缀。
         base = re.sub(r"/v1/?$", "", base.rstrip("/"))
+        # 双栈机器上 `localhost` 会先试 IPv6(::1) 再回退 IPv4，而 Ollama 通常只监听
+        # IPv4：实测**首次建连白等 2069 ms**（127.0.0.1 只需 0.3 ms）。这 2 秒恰好
+        # 落在冷启动的维度探测上，且完全静默。规范化只在「确证双栈且 IPv4 可达」
+        # 时生效，否则原样返回（见 core/net_local.py 的判定策略）。
+        base = normalize_local_url(base, default_port=11434)
         key = ("ollama", str(s.embed_model), base)
         with _EMBEDDER_CACHE_LOCK:
             cached = _EMBEDDER_CACHE.get(key)

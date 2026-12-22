@@ -10,9 +10,8 @@
 - TTS 后端第2轮加入空输出校验（>1000 bytes），mock 的 stream 输出
   必须超过该阈值，否则触发 RuntimeError
 """
-import asyncio
 import io
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,6 +36,13 @@ def settings_with_tts():
     """启用 TTS 的配置。"""
     return Settings(
         tts_backend_enabled=True,
+        # ⚠️ voice_language 必须与音色语种一致（2026-12-08）：
+        # 本 fixture 的用例都用**中文文本**（「测试文本」），若 voice_language 留默认
+        # 的 "en"，resolve_params 会把音色切成 en-US-*，而 edge-tts 对
+        # 「英文音色 + 中日韩文本」返回空音频 → 端点 503。
+        # 这里显式声明 zh，让 fixture 的音色与文本语种自洽。
+        voice_language="zh",
+        voice_languages_allowed="zh",
         edge_tts_default_voice="zh-CN-XiaoxiaoNeural",
         tts_default_format="mp3",
     )
@@ -85,9 +91,36 @@ class TestSTT:
 
         result = await transcribe_audio(audio, settings_with_stt)
         assert result == "你好，世界"
-        # 验证 transcribe 被调用且使用中文
+        # 语种默认走自动检测（None），不再写死 "zh"。
+        # 历史：这里原断言 == "zh"，2026-12-09 实测发现写死 zh 会让英文音频
+        # 转出中文乱码（"The quick brown fox…" → "转写语音识别，译试证…"），
+        # 故改为读 settings.whisper_language（默认 "" → 传给 faster-whisper 为 None）。
         _, kwargs = mock_model.transcribe.call_args
-        assert kwargs["language"] == "zh"
+        assert kwargs["language"] is None
+
+    @pytest.mark.asyncio
+    @patch("roleplay.core.voice.stt._get_whisper_model")
+    async def test_stt_respects_configured_language(
+        self, mock_get_model, settings_with_stt
+    ):
+        """显式配置语种时必须传给 faster-whisper（配置真的生效，不是摆设）。"""
+        from roleplay.core.voice.stt import transcribe_audio
+
+        class _FakeSegment:
+            text = "hello"
+
+        class _FakeSegments:
+            def __iter__(self):
+                return iter([_FakeSegment()])
+
+        mock_model = MagicMock()
+        mock_model.transcribe.return_value = (_FakeSegments(), MagicMock())
+        mock_get_model.return_value = mock_model
+
+        cfg = settings_with_stt.model_copy(update={"whisper_language": "en"})
+        await transcribe_audio(io.BytesIO(b"fake audio data"), cfg)
+        _, kwargs = mock_model.transcribe.call_args
+        assert kwargs["language"] == "en"
 
 
 class TestTTS:
@@ -315,7 +348,7 @@ class TestTTSRetryRebuild:
         from roleplay.core.voice.tts import synthesize_speech_to_bytes
 
         async def bad_stream():
-            if False:  # noqa: SIM210 - 让函数成为 async generator（含 yield 才能被 async for 迭代）
+            if False:
                 yield b""
             raise ValueError("Invalid voice 'zh-CN-Nope'")
 

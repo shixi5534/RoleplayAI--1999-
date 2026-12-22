@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
-import json
 import logging
 import re
+import time
 import urllib.parse
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List
 
 import httpx
@@ -205,27 +205,125 @@ class TavilyAdapter(WebSearchPort):
 
 
 class FallbackWebSearch(WebSearchPort):
-    """多实现回退链：按顺序尝试，任一返回非空结果即停止。
+    """多实现回退链：按**偏好顺序**取第一个返回非空结果的实现。
 
     用于「DDG 在某些网络不可达」的容错：DDG 失败（超时/无结果）自动换 Bing，
     均失败再返回空（由上层降级处理）。
+
+    **并发执行（2026-12-10，延迟修复）**
+
+    旧实现是**严格串行**的 ``for adapter: await``：DDG 在中国大陆网络下不可达，
+    而它的客户端超时是 3.0 s，于是每次联网都先白等一个 ``ConnectTimeout``
+    （实测 3.05–3.19 s），再轮到 Bing。整条链实测 p50 **3.6 s**，
+    而 Bing 单独只需 0.3 s——**93% 的时间花在被跳过的那一条上**。
+
+    改为 ``asyncio.gather`` 并发后，总耗时从「各段之和」变成「各段最大值」。
+
+    ⚠️ **输出等价性（这是本改动唯一需要论证的地方）**
+
+    并发会打乱完成顺序，若「谁先返回用谁」就会改变检索结果。因此这里**不用
+    完成顺序**决定结果，而是等全部返回后，仍按**原偏好顺序**取第一个非空结果
+    ——与串行版逐项相同。即：
+
+        serial:   for a in adapters: r = await a(); if r: return r
+        parallel: rs = await gather(*adapters); for a, r in zip(adapters, rs): if r: return r
+
+    两者返回的值完全相同（同一实现、同一 query、同一参数），差别只在墙钟时间。
+    空结果与异常都视为「该实现失败」，继续下一个——与旧实现的
+    ``if results: return`` / ``except: continue`` 语义一致。
+
+    ``return_exceptions=True`` 是必须的：某个适配器抛异常不能连坐整条链
+    （旧实现里异常只是 ``continue``）。
+
+    **失败冷却（电路熔断，2026-12-10）**
+
+    并发之后仍有 3.0 s 的硬开销：DDG 的**连接**在国内网络被黑洞丢弃，
+    必须等满 connect timeout 才失败。而每轮对话都从零开始重试同一条死路，
+    于是"DDG 不可达"这件事被反复重新发现，每轮白付 3 s。
+
+    故加一个**按适配器**的失败冷却：某实现连续失败 ``_FAIL_THRESHOLD`` 次后，
+    在 ``_COOLDOWN_S`` 秒内**直接跳过**它，冷却期满再试一次（探测）。
+
+    ⚠️ **这不改变检索输出**：冷却只发生在该实现「本来就会失败」之后。
+    旧行为 = 花 3 s 等 DDG 失败 → 用 Bing 的结果；
+    新行为 = 不花这 3 s      → 用 Bing 的结果。**返回的字节完全相同**。
+    若 DDG 恢复（冷却期满探测成功），偏好顺序照旧回到 DDG 优先。
+
+    这是「用确定性代价换一次探测」的标准取舍，不是启发式裁剪结果。
     """
+
+    #: 连续失败多少次后进入冷却
+    _FAIL_THRESHOLD = 2
+    #: 冷却时长（秒）；期满后放行一次探测
+    _COOLDOWN_S = 60.0
 
     def __init__(self, *adapters: WebSearchPort) -> None:
         self._adapters = list(adapters)
+        # 每个适配器：连续失败次数 / 冷却截止时刻（单调时钟）
+        self._fails: dict[int, int] = {}
+        self._until: dict[int, float] = {}
+
+    def _skip(self, i: int, now: float) -> bool:
+        """该适配器是否处于冷却中（跳过）。"""
+        until = self._until.get(i, 0.0)
+        return now < until
+
+    def _record(self, i: int, ok: bool, now: float) -> None:
+        if ok:
+            self._fails.pop(i, None)
+            self._until.pop(i, None)
+            return
+        n = self._fails.get(i, 0) + 1
+        self._fails[i] = n
+        if n >= self._FAIL_THRESHOLD:
+            self._until[i] = now + self._COOLDOWN_S
+            logger.info(
+                "联网检索 %s 连续失败 %d 次，冷却 %.0fs",
+                type(self._adapters[i]).__name__, n, self._COOLDOWN_S,
+            )
 
     async def search(self, query: str, max_results: int = 5) -> List[WebResult]:
-        for adapter in self._adapters:
+        adapters = self._adapters
+        if not adapters:
+            return []
+        now = time.monotonic()
+        # 冷却中的实现不参与本轮（保持原下标，便于记账与按偏好顺序挑选）
+        live = [i for i in range(len(adapters)) if not self._skip(i, now)]
+        if not live:
+            # 全部在冷却中：仍尝试最后一个（最不易失败的那个），避免完全不可用
+            live = [len(adapters) - 1]
+
+        if len(live) == 1:
+            i = live[0]
             try:
-                results = await adapter.search(query, max_results=max_results)
+                res = await adapters[i].search(query, max_results=max_results)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("联网检索 %s 异常，尝试下一个：%s", type(adapter).__name__, exc)
+                logger.warning(
+                    "联网检索 %s 异常：%s", type(adapters[i]).__name__, exc
+                )
+                self._record(i, False, time.monotonic())
+                return []
+            self._record(i, bool(res), time.monotonic())
+            return res
+
+        results = await asyncio.gather(
+            *(adapters[i].search(query, max_results=max_results) for i in live),
+            return_exceptions=True,
+        )
+        now2 = time.monotonic()
+        # 按**偏好顺序**（即原下标升序，不是完成顺序）挑选，保证与串行版一致
+        for i, res in zip(live, results):
+            if isinstance(res, BaseException):
+                logger.warning(
+                    "联网检索 %s 异常，尝试下一个：%s", type(adapters[i]).__name__, res
+                )
+                self._record(i, False, now2)
                 continue
-            if results:
-                return results
-            logger.info(
-                "联网检索 %s 返回空结果，回退下一个", type(adapter).__name__
-            )
+            if res:
+                self._record(i, True, now2)
+                return res
+            logger.info("联网检索 %s 返回空结果，回退下一个", type(adapters[i]).__name__)
+            self._record(i, False, now2)
         return []
 
 
@@ -240,3 +338,5 @@ def build_web_search(settings: Settings | None = None) -> WebSearchPort:
     # 默认免 key 链：DDG 优先（结果质量较好），失败自动回退 Bing（国内可达）
     logger.info("联网检索：使用 DuckDuckGo → Bing 回退链（免 key）")
     return FallbackWebSearch(DuckDuckGoAdapter(), BingAdapter())
+
+

@@ -21,7 +21,7 @@ import math
 import re
 from collections import Counter
 
-__all__ = ["CJK_RE", "tokenize", "BM25"]
+__all__ = ["BM25", "CJK_RE", "tokenize"]
 
 #: 中日韩统一表意文字基本区。用单字符 match 判断"是否中文"，比整段正则快。
 CJK_RE = re.compile(r"[一-鿿]")

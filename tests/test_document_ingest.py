@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """``document_ingest.py`` 的危险路径测试（文档入库管线，此前零直接测试）。
 
 为什么这份文件值得单独存在
@@ -31,7 +30,6 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -45,10 +43,8 @@ from roleplay.core.knowledge.document_ingest import (
     lore_namespace,
     preprocess_text,
 )
-from roleplay.core.knowledge.vector_store import KnowledgeBase
-from roleplay.core.rag.memory import InMemoryVectorStore
 from roleplay.core.knowledge.embedder import HashingEmbedder
-
+from roleplay.core.knowledge.vector_store import KnowledgeBase
 
 # ─────────────────────────── 夹具 ───────────────────────────
 

@@ -139,7 +139,7 @@ class ChannelAdapter:
                 outcome = await asyncio.wait_for(self._retrieve(ctx), timeout=self.timeout)
             else:
                 outcome = await self._retrieve(ctx)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # 注意：asyncio.wait_for 取消的是 await 本身；若内层已 to_thread，
             # 线程里的 CPU 工作会继续跑完（Python 无法强杀线程）。这里只是让
             # **本轮对话**不再等它，代价是该线程仍占用直到自然结束。

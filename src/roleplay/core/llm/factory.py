@@ -20,7 +20,7 @@ from ...models.chat import LLMOverride
 from .base import LLMPort
 from .endpoint_guard import validate_llm_base_url
 from .mock import MockLLMProvider
-from .openai_like import OpenAILikeProvider, _DEFAULT_BASE_URLS
+from .openai_like import _DEFAULT_BASE_URLS, OpenAILikeProvider
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ async def aclose_global_llm() -> None:
         if hasattr(client, "aclose"):
             try:
                 await client.aclose()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("关闭全局 LLM 客户端失败", exc_info=True)
     _GLOBAL_LLM_CACHE.clear()
 

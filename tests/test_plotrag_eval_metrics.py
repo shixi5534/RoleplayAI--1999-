@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """评测台口径的回归测试（Spec §1.4.1 延迟三口径 / §9.0 阴性证据通则）。
 
 本轮修掉的四处**口径缺陷**（都是"数据没错、口径错了"的沉默错误）
@@ -16,8 +15,6 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))

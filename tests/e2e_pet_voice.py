@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """E2E：宠物页语音台词模块（pet-voice.js）验收。
 
 前置：前端静态服务器已运行（默认 http://127.0.0.1:18080，指向 frontend/）。
@@ -26,7 +25,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -92,7 +90,7 @@ def main() -> int:
                    and play_state["ok"] and not play_state["err"])
         print(f"[{'PASS' if playing else 'FAIL'}] B. 槽位播放 clip={clip and clip['id']} "
               f"play_calls={play_state['calls']} ok={play_state['ok']} err={play_state['err']}")
-        print(f"       文本：{(clip and clip['text'] or '')[:50]}")
+        print(f"       文本：{((clip and clip['text']) or '')[:50]}")
         ok &= playing
 
         # C. 事件广播
@@ -136,8 +134,8 @@ def main() -> int:
         }""")
         sub_ok = bool(sub and sub["shown"] and sub["zh"] and sub["en"])
         print(f"[{'PASS' if sub_ok else 'FAIL'}] G. 双语字幕同显 zh={bool(sub and sub['zh'])} en={bool(sub and sub['en'])}")
-        print(f"       中：{(sub and sub['zh'] or '')[:40]}")
-        print(f"       EN: {(sub and sub['en'] or '')[:60]}")
+        print(f"       中：{((sub and sub['zh']) or '')[:40]}")
+        print(f"       EN: {((sub and sub['en']) or '')[:60]}")
         ok &= sub_ok
 
         # H. 切英配：播放的 clip 应为 en_ 前缀，字幕仍双语，常驻徽章高亮 EN
@@ -159,8 +157,8 @@ def main() -> int:
                  and bool(sub2 and sub2["shown"] and sub2["zh"] and sub2["en"])
                  and "EN" in (sub2["badge"] or ""))
         print(f"[{'PASS' if en_ok else 'FAIL'}] H. 英配切换 clip={clip_en and clip_en['id']} badge={sub2 and sub2['badge']}")
-        print(f"       中：{(sub2 and sub2['zh'] or '')[:40]}")
-        print(f"       EN: {(sub2 and sub2['en'] or '')[:60]}")
+        print(f"       中：{((sub2 and sub2['zh']) or '')[:40]}")
+        print(f"       EN: {((sub2 and sub2['en']) or '')[:60]}")
         ok &= en_ok
 
         # I. 切回中配

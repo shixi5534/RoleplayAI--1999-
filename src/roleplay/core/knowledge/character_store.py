@@ -14,13 +14,13 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import Any, List
+from typing import List
 
 from ...config import Settings, get_settings
-from ..character_repo import DEFAULT_CARD_PATH
-from ..character_normalizer import normalize_card_texts
-from ..types import VectorStore
 from ...models.character import CharacterCard
+from ..character_normalizer import normalize_card_texts
+from ..character_repo import DEFAULT_CARD_PATH
+from ..types import VectorStore
 
 logger = logging.getLogger(__name__)
 

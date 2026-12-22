@@ -175,9 +175,40 @@ def normalize_params(raw: dict[str, Any] | None) -> dict[str, Any]:
                 out[k] = round(_clamp(v, 0.5, 4.0), 3)
             elif k == "seed":
                 out[k] = int(_clamp(v, -1, 2**31 - 1))
-        elif isinstance(value, str) and k == "seed" and value.strip().lstrip("-").isdigit():
-            out[k] = int(value.strip())
+        elif isinstance(value, str) and k == "seed":
+            parsed = _parse_int_literal(value)
+            if parsed is not None:
+                out[k] = parsed
     return out
+
+
+#: 能被 `int()` 安全解析的十进制字面量（可带前导 `+`/`-`）。
+#:
+#: ⚠️ **为什么不能直接用 `str.isdigit()`**（2026-12-08 性质测试抓到的真 bug）：
+#: `isdigit()` 对**上标/下标数字**和部分 `Numeric_Type=Digit` 字符返回 True，
+#: 而 `int()` 拒绝它们：
+#:
+#:     >>> "¹".isdigit(), int("¹")
+#:     (True, ValueError: invalid literal for int() with base 10: '¹')
+#:
+#: 于是 `normalize_params({"seed": "¹"})` 会抛 `ValueError` —— 而本函数的契约是
+#: 「任意脏 dict 进来，清洗后出去，**不抛异常**」（面板/脚本/API 三个入口都写这套
+#: 参数，任何一处抛异常都会让语音合成整条链路失败）。
+#:
+#: **不能简单改成 `[0-9]+`**：`int()` 其实接受全角数字（`int("１２") == 12`）
+#: 与阿拉伯-印度数字（`int("٠") == 0`），收紧成正则会**悄悄丢掉**这些历史可用的
+#: 输入（行为回归）。正确做法是「先试 `int()`，失败就当非数字」——
+#: 以 `int()` 的实际能力为唯一判据，不做任何假设。
+def _parse_int_literal(value: str) -> int | None:
+    """把字符串解析成 int；**不可解析时返回 None 而不是抛异常**。
+
+    以 `int()` 为唯一真值来源：`isdigit()` 与 `int()` 接受集合不同
+    （`"¹".isdigit() is True` 但 `int("¹")` 抛），必须直接用后者判定。
+    """
+    try:
+        return int(value.strip())
+    except (ValueError, TypeError):
+        return None
 
 
 class VoiceProfileStore:

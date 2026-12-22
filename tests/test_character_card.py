@@ -9,8 +9,8 @@ from roleplay.core.character_card import (
     resolve_system_prompt,
 )
 from roleplay.core.persona_prompt import build_roleplay_prompt
-from roleplay.models.chat import LLMOverride
 from roleplay.models.character import CharacterCard
+from roleplay.models.chat import LLMOverride
 from roleplay.models.prompt_config import PromptConfig
 
 

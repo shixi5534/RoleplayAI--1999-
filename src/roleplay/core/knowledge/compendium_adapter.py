@@ -236,23 +236,145 @@ class CompendiumSearcher:
         遍历 ``retriever.chunks``（``{chunk_id: Chunk}``）而不是 ``kb.chunks``：
         两者内容与顺序相同（``GraphRetriever.__init__`` 就是按列表序建的字典），
         但前者是检索层自己的权威视图，也让本方法不依赖 kb 的具体实现。
+
+        **性能（2026-12-10）**：原实现每次查询都重建 ``all_chunks`` 列表与
+        ``order_idx`` 字典（3695 条），并对每块跑
+        ``any(w in text for w in words)``——16 个切题词时是 3695×16 ≈ 5.9 万次
+        Python 层子串调用，实测 11.6 ms，占 compendium 通道的 57%。
+        两处都改成与查询无关的一次性产物：
+
+        1. ``all_chunks`` / ``order_idx`` / ``texts`` 在首次调用时算一次并缓存
+           （``retriever.chunks`` 在 retriever 生命周期内不变；数据重建会换实例）。
+        2. 热循环改用**定长并行列表**（``texts`` / ``chunk_ids``）+ 显式 ``break``，
+           不再对每个块 ``getattr(c, "text", "")``：``getattr`` 逐块 3,695 次，
+           实测 0.44 ms，且属性查找发生在**三重循环最内层**。
+
+        ⚠️ 不要改成单条正则交替式 ``re.search("w1|w2|...")``：**实测更慢**
+        （12.7 ms vs 9.3 ms）。CPython 的 ``str.__contains__`` 对 CJK 走 two-way /
+        memchr 快路径，而交替式正则要为每个块尝试 N 个分支并维护回溯状态。
+        这是本项目反复出现的同一类教训——「看起来能向量化」不等于更快。
         """
-        all_chunks = list(self.retriever.chunks.values())
-        order_idx = {c.chunk_id: i for i, c in enumerate(all_chunks)}
+        if not words:
+            return [], self._chunk_view()[1]
+        _all_chunks, order_idx, texts, chunk_ids = self._chunk_view()
         hits: list[str] = []
-        if words:
-            for c in all_chunks:
-                text = getattr(c, "text", "") or ""
-                if any(w in text for w in words):
-                    hits.append(c.chunk_id)
+        append = hits.append
+        for cid, text in zip(chunk_ids, texts):
+            for w in words:
+                if w in text:
+                    append(cid)
+                    break
         if len(hits) > TOPICAL_CAP:
             hits.sort(key=lambda cid: (-channel.get(cid, 0.0), order_idx[cid]))
             hits = hits[:TOPICAL_CAP]
         return hits, order_idx
 
+    def _chunk_view(self) -> tuple[list, dict[str, int], list[str], list[str]]:
+        """``(按语料序的块列表, chunk_id→序号, 块文本, 块 id)``，只算一次并缓存。
+
+        与 ``retriever.chunks`` 同序（``GraphRetriever.__init__`` 按列表序建字典），
+        故缓存值与每次重算逐项相同。块文本与 id 单独展开成平行列表，是为了让
+        热循环不再做属性查找（见 :meth:`topical_ids` 的性能说明）。
+        """
+        cached = self.__dict__.get("_cached_chunk_view")
+        if cached is None:
+            all_chunks = list(self.retriever.chunks.values())
+            order_idx = {c.chunk_id: i for i, c in enumerate(all_chunks)}
+            texts = [getattr(c, "text", "") or "" for c in all_chunks]
+            chunk_ids = [c.chunk_id for c in all_chunks]
+            cached = (all_chunks, order_idx, texts, chunk_ids)
+            self.__dict__["_cached_chunk_view"] = cached
+        return cached
+
+    # ── 向量通道（可选；qvec 由 channels/compendium.py 用共享嵌入器算好）──
+    def _vector_channel(self, qvec) -> dict[str, float]:
+        """向量通道：``{chunk_id: cosine}``。任何失败 → ``{}``（只丢这一路）。"""
+        if getattr(self.retriever, "chunk_index", None) is None:
+            return {}
+        vc = getattr(self.retriever, "vector_channel", None)
+        if vc is None:
+            return {}
+        try:
+            top = int(getattr(self.settings, "vector_top", 30) or 30)
+            return dict(vc(qvec, top) or {})
+        except Exception as exc:  # noqa: BLE001 —— 向量路永不拖垮 graph+mention
+            logger.warning("图 RAG 向量通道失败，本轮跳过向量路：%s", exc)
+            return {}
+
+    # ── 词面通道（BM25 变体；不依赖实体链接/嵌入）──
+    def _lex_channel(self, query: str) -> dict[str, float]:
+        """词面通道：``{chunk_id: bm25}``。任何失败 → ``{}``（只丢这一路）。
+
+        ``retriever.lex_index`` 是**首次访问才构建**的 property（5,280 块实测 2.2s），
+        所以生产要在启动预热里先摸一次（`factory._warmup_compendium`），否则这 2.2s
+        会落在第一句用户消息上。测试 stub 没有该属性 → 直接跳过。
+        """
+        if not query:
+            return {}
+        try:
+            li = getattr(self.retriever, "lex_index", None)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("图 RAG 词面索引不可用，本轮跳过词面路：%s", exc)
+            return {}
+        if li is None:
+            return {}
+        try:
+            top = int(getattr(self.settings, "lex_top", 30) or 30)
+            return dict(li.search(query, top) or {})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("图 RAG 词面通道失败，本轮跳过词面路：%s", exc)
+            return {}
+
+    @staticmethod
+    def _rrf_weights(s, has_vector: bool, has_lex: bool = False) -> dict[str, float]:
+        """RRF 通道权重。缺字段（测试 stub）时退回 1.0 = 历史行为。
+
+        adapter 专用的 ``adapter_vector_weight``（若设了）优先于共享的
+        ``vector_weight`` —— 后者是 `KnowledgeBase.retrieve` / 评估脚本的冻结口径，
+        改它会让别人的评测静默漂移。
+        """
+        w = {"graph": float(getattr(s, "graph_weight", 1.0)), "mention": 1.0}
+        if has_vector:
+            vw = getattr(s, "adapter_vector_weight", None)
+            if vw is None:
+                vw = getattr(s, "vector_weight", 1.0)
+            w["vector"] = float(vw)
+        if has_lex:
+            lw = getattr(s, "adapter_lex_weight", None)
+            if lw is None:
+                lw = getattr(s, "lex_weight", 0.0)
+            w["lex"] = float(lw)
+        return w
+
+    @staticmethod
+    def _rrf_k(s) -> int:
+        """RRF 的 k：adapter 专用值优先，否则回退共享 ``rrf_k``（默认 60）。"""
+        k = getattr(s, "adapter_rrf_k", None)
+        if k is None:
+            k = getattr(s, "rrf_k", 60)
+        return int(k)
+
     # ── 检索入口 ──
-    def retrieve(self, query: str, role_names: set[str] | None = None) -> list[RetrievedChunk]:
-        """query → list[RetrievedChunk]（空列表 = 门控关门 / 零命中）。"""
+    def retrieve(
+        self,
+        query: str,
+        role_names: set[str] | None = None,
+        qvec: list[float] | None = None,
+    ) -> list[RetrievedChunk]:
+        """query → list[RetrievedChunk]（空列表 = 门控关门 / 零命中）。
+
+        ``qvec``：query 的查询向量，由 `channels/compendium.py` 用 roleplay 共享
+        嵌入器算好后传入。**None = 与改造前逐位一致**（不走向量、不花一次嵌入）。
+        给了 qvec 且有 ``chunk_index`` → 追加 ``"vector"`` 通道进 RRF。
+
+        2026-12-21 的数学修正（339 条实测，gold 命中 top3）：
+        旧实现 `rrf_fuse` 的融合分**算完就丢**，最终排序的次级键是
+        `channel[cid] = max(graph/mention 原始分)` —— PPR 原始分 ~1.87、
+        mention ~0.9–1.0、cosine ~0.5，三个量纲不可比，多通道共识被作废。
+        现在次级键统一用 **RRF 融合分**（`fused_scores`）：即便不开向量，
+        也从 43/338 (12.7%) 提到 68/338 (20.1%)；再开向量（w_vec=3）→ 206/338 (61.0%)。
+        `topical_ids` 的 400 上限截断同样改用融合分排序（不然那一刀仍按 raw 量纲砍）。
+        """
         if not self.max_chunks:
             return []
         role_names = role_names or set()
@@ -272,9 +394,20 @@ class CompendiumSearcher:
                 "graph": graph_scores,
                 "mention": self.retriever.mention_channel(merged),
             }
+            if qvec is not None:
+                vscores = self._vector_channel(qvec)
+                if vscores:
+                    channels["vector"] = vscores
+            # 词面通道：权重为 0（默认）时**根本不加进 channels** —— 加进去会以
+            # w=0 的分数进入融合池，把纯 lex 命中块塞成 0 分候选，改变旧行为。
+            if float(self._rrf_weights(s, False, True).get("lex", 0.0)) > 0.0:
+                lex_scores = self._lex_channel(query)
+                if lex_scores:
+                    channels["lex"] = lex_scores
             fused = self.retriever.rrf_fuse(
                 channels,
-                k=s.rrf_k,
+                k=self._rrf_k(s),
+                weights=self._rrf_weights(s, "vector" in channels, "lex" in channels),
                 top_n=max(self.rerank_pool, self.max_chunks),
             )
         except Exception as exc:  # noqa: BLE001
@@ -286,14 +419,18 @@ class CompendiumSearcher:
         # ⑤ 两级重排：先切题，再在场
         pool = list(fused)[: self.rerank_pool]
         pool_ids = [ev.chunk_id for ev in pool]
+        fused_scores: dict[str, float] = {}
+        for ev in fused:
+            fused_scores[ev.chunk_id] = float(ev.score)
         channel: dict[str, float] = {}
-        for src in (channels["graph"], channels["mention"]):
+        for src in channels.values():
             for cid, sc in src.items():
                 if sc > channel.get(cid, 0.0):
                     channel[cid] = sc
 
         words = self.topical_words(seeds, self.retriever.graph)
-        topical, order_idx = self.topical_ids(words, channel)
+        # 400 上限截断按融合分排序（原先按 channel raw：量纲不可比）
+        topical, order_idx = self.topical_ids(words, fused_scores)
         # 切题集为空 → 拿不到任何原文依据，退回全池（由块头「你不在场，只能听来」兜住）
         candidates = topical or pool_ids
         if not candidates:
@@ -303,11 +440,11 @@ class CompendiumSearcher:
             cid: self.grade(self.retriever.chunks.get(cid), role_names)
             for cid in candidates
         }
-        # 主键 grade（在场优先），次级键通道分（语义相关度），三级键语料序号（确定性）。
-        # 次级键不能省：切题候选可能几百块，池外候选的通道分缺失会让排序退化为语料顺序。
+        # 主键 grade（在场优先），次级键 RRF 融合分（多通道共识），三级键语料序号（确定性）。
+        # 次级键不能省：切题候选可能几百块，池外候选的融合分为 0 会让排序退化为语料顺序。
         ranked = sorted(
             candidates,
-            key=lambda cid: (-grades[cid], -channel.get(cid, 0.0), order_idx.get(cid, 0)),
+            key=lambda cid: (-grades[cid], -fused_scores.get(cid, 0.0), order_idx.get(cid, 0)),
         )[: self.max_chunks]
         head = [cid for cid in ranked if self.retriever.chunks.get(cid) is not None]
         if not head:
@@ -343,6 +480,7 @@ class CompendiumSearcher:
                         "section": str(getattr(chunk, "chapter_title", "") or ""),
                         "grade": grades.get(cid, 0),
                         "cmprag_score": round(float(channel.get(cid, 0.0)), 6),
+                        "rrf_score": round(float(fused_scores.get(cid, 0.0)), 6),
                     },
                 )
             )
@@ -377,8 +515,13 @@ class CompendiumRegistry:
         role_weight: float = 0.3,
         graph_max_edges: int = 100,
         rerank_pool: int = 24,
+        embedder=None,
     ) -> None:
         self._dir = directory
+        #: roleplay 的共享嵌入器（`build_embedder` 的进程级单例）。向量通道的 qvec 由
+        #: `channels/compendium.py` 用它算（TTL 缓存 + 单飞已跨通道复用）。
+        #: None → 向量路自动关闭（仍然 graph+mention 正常）。
+        self.embedder = embedder
         self._cfg = dict(
             max_chunks=max_chunks,
             role_weight=role_weight,
@@ -410,5 +553,6 @@ class CompendiumRegistry:
             "loaded": self._searcher is not None,
             "failed": self._failed,
             "directory": self._dir,
+            "embedder": getattr(self.embedder, "name", None),
             **self._cfg,
         }

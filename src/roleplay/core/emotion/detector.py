@@ -123,13 +123,82 @@ class LLMEmotionDetector(EmotionPort):
     - 解析三级兜底：``json.loads`` → 正则抽 ``"emotion":"..."`` → neutral（记 parse_fail）。
     - 超时/异常只 logger.warning 不抛出；低置信结果下沉（返回 neutral，由责任链继续）。
     - 注：LLMPort 接口不透传 max_tokens，故 max_tokens=64 仅以提示词约束（不新建客户端）。
+
+    ## 自愈熔断（2026-12-08，实机对话暴露）
+
+    **问题**：有些 OpenAI 兼容网关**完全无视 system 提示词**。实测本机网关的
+    ``cn:deepseek-v4.1-flash`` 对一个明确要求「只输出单行 JSON」的系统提示词，
+    连续 3/3 次返回身份介绍或安慰话术（``'你好！我是 Claude，由 Anthropic 开发的…'``）。
+    于是每一轮对话都白烧一次 LLM 往返（实测约 1.9 秒），且**每次都必失败**——
+    因为模型根本不按格式说话，重试也没用。
+
+    **为什么不直接删掉 LLM 层**：换一个遵循指令的模型（或换 provider）后它是有价值的
+    （能识别关键词表覆盖不到的细微情绪）。所以不能一刀切。
+
+    **做法**：连续 ``_MAX_CONSECUTIVE_PARSE_FAIL`` 次解析失败 → 自动置
+    ``self._enabled = False``，此后本进程内不再发请求，直接返回 neutral 让责任链
+    下沉到关键词层。**一次成功即清零计数**（网关临时抽风不该永久降级）。
+
+    这是**自愈**而非**永久关闭**：重启进程或显式重置即重新尝试。
+    代价是"如果模型中途变好，本进程内不会自动恢复"——但这远比"每轮白烧 2 秒"可接受，
+    且运维可观测（``parse_fail`` 与禁用日志都可见）。
+
+    ## 双保险：格式约束同时放 system 和 user（2026-12-08）
+
+    熔断只是**止损**（不白烧了），但情绪检测本身仍然失效——LLM 层从此不被使用。
+    真正的修法是**让它听话**。
+
+    **实测依据**（`实测脚本（一次性，已归档）`，每组 3 条文本）：
+
+    ========================================  ========  ==================================
+    摆法                                        合规率     典型返回
+    ========================================  ========  ==================================
+    A. 约束在 system，user 只放原文（**原状**）    **0/3**   ``'难过的时候不想做事，是很正常的…'``
+    B. 约束+原文都在 user（无 system）            **3/3**   ``'{"emotion": "sad", "score": 0.93}'``
+    C. 约束同时放 system 和 user                  **3/3**   ``'{"emotion": "sad", "score": 0.95}'``
+    D. user 里极简约束（只要 emotion/score）       **3/3**   ``'{"emotion":"悲伤","score":0.95}'``
+    ========================================  ========  ==================================
+
+    **关键发现：这个网关读 user 但不读 system**。同一句话，只要把格式要求从
+    system 挪到 user 里（哪怕 system 留着不动），合规率立刻从 0/3 变 3/3。
+
+    因此采用 **C 方案（双保险）**：
+    - ``_SYSTEM_PROMPT`` 保持原样（对**遵循** system 的正常模型仍是有效约束）；
+    - ``_USER_TEMPLATE`` 把同一套约束再写进 user（覆盖不读 system 的网关）。
+
+    两者同时存在时，正常模型看到的是"system 与 user 都要求 JSON"（更强），
+    缺陷网关至少能看到 user 里那份（够用）。**代价是每轮多约 120 token**，
+    远低于一次白烧往返的 1.9 秒。
+
+    > 注意 D 方案（极简约束）虽然也 3/3，但它让模型返回**中文标签**
+    > （``"悲伤"``/``"joy"``）而非 15 类之一，需靠 ``normalize_emotion_label``
+    > 的别名表兜（``悲伤`` 不在别名表里 → 会归一成 neutral！）。
+    > 所以**必须**把 15 类清单与占位符格式一起给足，不能图省 token。
     """
+
+    #: 连续几次解析失败就熔断。取 3 而不是 1：单次失败可能是网络截断/网关抽风，
+    #: 3 次连续失败足以判定"这个模型不遵循这个提示词"。
+    _MAX_CONSECUTIVE_PARSE_FAIL = 3
 
     _SYSTEM_PROMPT = (
         "你是情绪识别助手。只输出单行 JSON，不要任何其他文字："
         '{"emotion": "<15类之一>", "score": 0.0-1.0, "reason": "<一句话，可选>"}。'
         "15 类：happy,sad,angry,anxious,surprise,fear,neutral,"
         "love,grateful,excited,disappointed,lonely,embarrassed,confused,sleepy。"
+    )
+
+    #: **user 侧的格式约束模板**（2026-12-08 实测后新增，见类 docstring「双保险」）。
+    #: 占位符 `{text}` 会被替换成待分析的原文。
+    #: ⚠️ 用 `.replace("{text}", ...)` 而不是 `.format()`：模板里含 JSON 花括号，
+    #: 走 format 会需要二次转义 `{{ }}`，可读性差且极易写错（我第一版就踩了
+    #: `KeyError: '"emotion"'`）。
+    _USER_TEMPLATE = (
+        "任务：判断下面这句话的情绪。\n"
+        "只输出一行 JSON，不要任何解释、不要 markdown、不要开场白。格式：\n"
+        '{"emotion": "<15类之一>", "score": <0到1的小数>, "reason": "<可选，短句>"}\n'
+        "15 类：happy,sad,angry,anxious,surprise,fear,neutral,"
+        "love,grateful,excited,disappointed,lonely,embarrassed,confused,sleepy。\n"
+        "待分析文本：{text}"
     )
 
     def __init__(
@@ -146,6 +215,9 @@ class LLMEmotionDetector(EmotionPort):
         self._confidence = confidence
         self._enabled = enabled
         self._parse_fail = 0
+        # 连续解析失败计数（自愈熔断用，见类 docstring）。与 `_parse_fail`（累计）分开：
+        # 前者判"这个模型压根不按格式说话"，后者是观测用的总量。
+        self._consecutive_fail = 0
         # 未注入 llm 时尝试按 settings 构建全局 LLMPort（复用连接池/重试/脱敏）
         if self._llm is None and settings is not None:
             try:
@@ -166,11 +238,15 @@ class LLMEmotionDetector(EmotionPort):
         try:
             raw = await asyncio.wait_for(
                 self._llm.generate(
-                    system=self._SYSTEM_PROMPT, user=text, temperature=0.0
+                    system=self._SYSTEM_PROMPT,
+                    # 双保险：格式约束**同时**放 system 与 user。
+                    # 见类 docstring「双保险」——实测有些网关只读 user。
+                    user=self._USER_TEMPLATE.replace("{text}", text or ""),
+                    temperature=0.0,
                 ),
                 timeout=self._timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("LLM 情绪检测超时（%.1fs）", self._timeout)
             return EmotionInfo(emotion="neutral", score=0.0, source="none")
         except Exception as exc:  # noqa: BLE001
@@ -182,11 +258,42 @@ class LLMEmotionDetector(EmotionPort):
             return EmotionInfo(emotion="neutral", score=0.0, source="llm")
         return info
 
+    def _note_parse_outcome(self, ok: bool) -> None:
+        """记录一次解析结果并维护自愈熔断计数（见类 docstring）。
+
+        `ok=True` → 清零连续失败计数（网关恢复正常时解除熔断）；
+        `ok=False` → 累加；达到阈值就禁用本层，之后不再发请求。
+        """
+        if ok:
+            self._consecutive_fail = 0
+            return
+        self._consecutive_fail += 1
+        if self._consecutive_fail >= self._MAX_CONSECUTIVE_PARSE_FAIL and self._enabled:
+            self._enabled = False
+            logger.warning(
+                "LLM 情绪检测连续 %d 次解析失败，已熔断本层（改用关键词层）。"
+                "常见原因：该网关不遵循 system 提示词的 JSON 格式约束。"
+                "总解析失败次数=%d。重启进程或换用遵循指令的模型即恢复。",
+                self._consecutive_fail, self._parse_fail,
+            )
+
+    def reset_circuit_breaker(self) -> None:
+        """手动解除熔断（测试 / 运维在换了模型后调用）。"""
+        self._consecutive_fail = 0
+        if self._llm is not None:
+            self._enabled = True
+
     def _parse_json(self, raw: str) -> EmotionInfo:
-        """三级解析：json.loads → 正则抽 emotion → neutral 兜底（记 parse_fail）。"""
+        """三级解析：json.loads → 正则抽 emotion → neutral 兜底（记 parse_fail）。
+
+        **每条失败分支都要调 `_note_parse_outcome(False)`**：这是自愈熔断的计数来源。
+        曾经漏掉分支会让"某个特定失败形态"永远不触发熔断——比如模型空返回时
+        走第 240 行、返回纯文本时走第 252 行，两条都必须计。
+        """
         text = raw.strip()
         if not text:
             self._parse_fail += 1
+            self._note_parse_outcome(False)
             return EmotionInfo(emotion="neutral", score=0.0, source="llm")
         # 容忍 ```json 代码块包裹
         if text.startswith("```"):
@@ -197,12 +304,15 @@ class LLMEmotionDetector(EmotionPort):
         except (json.JSONDecodeError, TypeError, ValueError):
             m = re.search(r'"emotion"\s*:\s*"([^"]+)"', text)
             if m:
+                self._note_parse_outcome(True)
                 return self._build(m.group(1), text)
             self._parse_fail += 1
+            self._note_parse_outcome(False)
             logger.warning("LLM 情绪输出解析失败：%r", raw[:120])
             return EmotionInfo(emotion="neutral", score=0.0, source="llm")
         if not isinstance(obj, dict):
             self._parse_fail += 1
+            self._note_parse_outcome(False)
             return EmotionInfo(emotion="neutral", score=0.0, source="llm")
         emotion = normalize_emotion_label(obj.get("emotion", ""))
         try:
@@ -210,6 +320,7 @@ class LLMEmotionDetector(EmotionPort):
         except (TypeError, ValueError):
             score = 0.0
         score = max(0.0, min(1.0, score))
+        self._note_parse_outcome(True)
         return EmotionInfo(emotion=emotion, score=score, source="llm")
 
     def _build(self, emotion_raw: str, text: str) -> EmotionInfo:

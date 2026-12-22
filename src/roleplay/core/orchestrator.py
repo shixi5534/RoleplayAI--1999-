@@ -10,14 +10,42 @@
 - memory_tier：每隔若干轮把近期对话合并为长期记忆，并按衰减/保留策略清理。
 """
 import asyncio
+import functools
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..config import get_settings
-from ..models.chat import ChatRequest, ChatResponse, EmotionInfo
 from ..models.character import CharacterCard
+from ..models.chat import ChatRequest, ChatResponse, EmotionInfo
 from .character_repo import CharacterRepo
+from .degrade import degrade
+from .emotion.detector import EmotionPort
+from .emotion.mapping import Live2DEmotionMapper
+from .knowledge.character_store import CharacterStore
+from .knowledge.event_extractor import (
+    LLMEventExtractor,
+    RuleEventExtractor,
+    build_event_extractors,
+    extract_event_entries,
+)
+from .knowledge.extractors import (
+    LLMProfileExtractor,
+    RuleProfileExtractor,
+    build_profile_extractors,
+    extract_profile_entries,
+)
+from .knowledge.graph_search import GraphSearchRegistry
+from .knowledge.ingest import ingest_web
+from .knowledge.memory_tier import LongTermMemory
+from .knowledge.plot_graph import PlotGraphRegistry
+from .knowledge.profile import UserProfile
+from .knowledge.registry import ChannelRegistry
+from .knowledge.vector_store import KnowledgeBase
+from .knowledge.web_search import WebSearchPort
+from .llm.base import LLMPort
+from .llm.factory import build_llm_from_config
 from .persona_prompt import (
     PromptLayers,
     build_roleplay_messages,
@@ -25,38 +53,12 @@ from .persona_prompt import (
     resolve_knowledge_namespaces,
     resolve_prompt_config,
 )
-from .emotion.detector import EmotionPort
-from .emotion.mapping import Live2DEmotionMapper
-from .knowledge.character_store import CharacterStore
-from .knowledge.ingest import ingest_web
-from .knowledge.memory_tier import LongTermMemory
-from .knowledge.vector_store import KnowledgeBase
-from .knowledge.web_search import WebSearchPort
-from .knowledge.plot_graph import PlotGraphRegistry
-from .knowledge.registry import ChannelRegistry
-from .knowledge.graph_search import GraphSearchRegistry
-from .knowledge.profile import UserProfile
-from .knowledge.extractors import (
-    RuleProfileExtractor,
-    LLMProfileExtractor,
-    build_profile_extractors,
-    extract_profile_entries,
-)
-from .knowledge.event_extractor import (
-    RuleEventExtractor,
-    LLMEventExtractor,
-    build_event_extractors,
-    extract_event_entries,
-)
-from .llm.base import LLMPort
-from .llm.factory import build_llm_from_config
-from .rag.base import RetrievedChunk, VectorStore
-from .types import RetrievalContext
 from .quality_guard import (
     find_quality_violations,
     quality_retry_hint,
     refine_instruction,
 )
+from .rag.base import RetrievedChunk, VectorStore
 from .repetition_guard import (
     build_repetition_block,
     extract_recent_phrases,
@@ -64,6 +66,7 @@ from .repetition_guard import (
     retry_hint,
 )
 from .session_memory import SessionMemory
+from .types import RetrievalContext
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +186,17 @@ class ChatOrchestrator:
         # 非 None = 启用集合由注册表持有，**面板改了就下一轮生效**，不必重建编排器
         # （注册表是 app.state 上的同一引用，set_enabled 直接改内存态）。
         channels: "ChannelRegistry | None" = None,
+        # —— 全局 LLM 的「取用函数」（审查 P1-2：让 /switch 热重载真正到达聊天链路）——
+        # 旧实现只在启动时 `self._llm = build_llm(s)` 拿一次**实例引用**，
+        # 而 `/api/llm/switch` 只清 settings 缓存和全局缓存，改不到这个引用：
+        # QQ 渠道与不带 override 的 `/chat` 会一直用启动时的模型和 key，
+        # 接口却返回「已切换并热重载（QQ 渠道同步生效）」。
+        # 注入取值函数后，每轮按最新配置取实例（工厂内部有单例缓存，取用零成本）。
+        # 缺省 None = 保持旧行为（直接用注入的 llm 实例），既有脚本与测试零迁移。
+        llm_factory: Callable[[], LLMPort] | None = None,
     ) -> None:
         self._llm = llm
+        self._llm_factory = llm_factory
         self._emotion = emotion
         self._rag = rag
         self._mapper = mapper
@@ -237,6 +249,13 @@ class ChatOrchestrator:
             self._event_rule, self._event_llm = build_event_extractors(
                 get_settings(), self._llm
             )
+        # 提取器跟随热重载（审查 P1-2 附带项）：两个 LLM 提取器在启动时捕获了
+        # 实例引用，`/api/llm/switch` 后仍打旧 provider/key。绑定取用函数后每轮
+        # 按最新配置取；仅注入了 llm_factory 时才绑定，直接注入实例的测试不受影响。
+        if self._llm_factory is not None:
+            for extractor in (self._profile_llm, self._event_llm):
+                if extractor is not None:
+                    extractor.bind_llm_getter(self._current_llm)
         # 复读抑制配置
         self._repetition_guard_enabled = repetition_guard_enabled
         self._repetition_guard_window = max(1, repetition_guard_window)
@@ -268,12 +287,27 @@ class ChatOrchestrator:
         # 知识通道注册表（None = 走遗留四路硬编码路径，见 _gather_context）
         self._channels = channels
         self._turn_counts: dict[str, int] = {}
-        # 长期记忆沉淀游标：记录每个会话已沉淀的历史条数，避免相邻周期整段重复写入
-        self._consolidated_cursor: dict[str, int] = {}
-        # 用户画像提取游标：记录每个会话已提取画像的历史条数（独立推进，ADR-8）
-        self._profile_cursor: dict[str, int] = {}
+        # 长期记忆沉淀游标：记录每个会话已沉淀到的**消息时间戳**（不再是列表下标）。
+        # 审查 P1-1：下标游标在 `SessionMemory._trim` 从头部删消息后会越界，
+        # 会话满 40 轮后 `history[cursor:]` 恒为空，长期记忆与画像提取永久静默停止。
+        # 时间戳锚定对头部删除免疫：留下的旧消息都早于游标，新消息都晚于游标。
+        self._consolidated_cursor: dict[str, float] = {}
+        # 用户画像提取游标：同上，记录已提取画像到的消息时间戳（独立推进，ADR-8）
+        self._profile_cursor: dict[str, float] = {}
         # 会话级异步锁：保证同一会话的「读历史→生成→落盘」串行，避免并发交错轮次
         self._session_locks: dict[str, asyncio.Lock] = {}
+        # 记忆抽取后台任务（审查 P2-4）：按会话持一个在途任务，既是强引用
+        # （防 GC 中途取消）也是同会话串行的链头。
+        self._memory_tasks: dict[str, "asyncio.Task"] = {}
+        # 会话「清理代次」：clear_session 时 +1。在途记忆任务带着调度时的代次，
+        # 醒来发现代次变了就自己退出——否则 clear 之后旧任务把刚删的历史
+        # 又沉淀回长期记忆（用户点「清空记忆」，下轮角色仍然记得）。
+        self._session_generations: dict[str, int] = {}
+        # ⚠️ 2026-12-15：原先这里还有 `_last_memory_turns` / `_last_layers` 两个
+        # "本轮"实例字段（_prepare_full 写、run/stream 读）。它们在本进程单例上
+        # 被**并发请求互相覆盖**（_prepare_full 在会话锁之外执行）：A 请求会拿到
+        # B 的长期记忆（串味）， layers 诊断快照串轮。现已改为 _prepare_full 的
+        # 返回值 / stream() 的局部变量，self 上不再保存任何「本轮」状态。
 
     def _resolve_default_card(self, req: ChatRequest) -> str | None:
         """确定默认人设 JSON：优先请求指定角色 → 激活角色 → 内置默认角色卡。"""
@@ -330,7 +364,7 @@ class ChatOrchestrator:
         try:
             return await self._emotion.detect(req.message)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("情感检测失败（回落 neutral）：%s", exc)
+            degrade(logger, "emotion.detect", exc)
             return EmotionInfo()
 
     async def _plot_retrieve(self, query: str, character_id: str | None) -> list:
@@ -344,7 +378,7 @@ class ChatOrchestrator:
         try:
             retriever = self._plot_graph.get(character_id)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("剧情图谱加载失败，本轮跳过：%s", exc)
+            degrade(logger, "plot_graph.load", exc)
             return []
         if retriever is None:
             return []
@@ -356,7 +390,7 @@ class ChatOrchestrator:
                 lexical_fallback=self._plot_lexical_fallback,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("剧情图谱检索失败，本轮跳过：%s", exc)
+            degrade(logger, "plot_graph.retrieve", exc)
             return []
 
     async def _graph_retrieve(self, query: str, character_id: str | None) -> list:
@@ -370,14 +404,14 @@ class ChatOrchestrator:
         try:
             searcher = self._graph_registry.get(character_id)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("知识图谱加载失败，本轮跳过：%s", exc)
+            degrade(logger, "lore_graph.load", exc)
             return []
         if searcher is None:
             return []
         try:
             return await asyncio.to_thread(searcher.retrieve, query)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("知识图谱检索失败，本轮跳过：%s", exc)
+            degrade(logger, "lore_graph.retrieve", exc)
             return []
 
     async def _compendium_retrieve(
@@ -395,7 +429,7 @@ class ChatOrchestrator:
         try:
             searcher = self._compendium.get()
         except Exception as exc:  # noqa: BLE001
-            logger.warning("图 RAG 加载失败，本轮跳过：%s", exc)
+            degrade(logger, "compendium.load", exc)
             return []
         if searcher is None:
             return []
@@ -405,7 +439,7 @@ class ChatOrchestrator:
             role_names = role_names_from_card(card_obj)
             return await asyncio.to_thread(searcher.retrieve, query, role_names)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("图 RAG 检索失败，本轮跳过：%s", exc)
+            degrade(logger, "compendium.retrieve", exc)
             return []
 
     #: 通道名 → 事件桶名（`_gather_context` 五元组的语义键）。
@@ -508,7 +542,7 @@ class ChatOrchestrator:
                         chunk_size=self._chunk_size,
                     )
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("联网检索入库失败（不影响本轮回复）：%s", exc)
+                    degrade(logger, "web.ingest", exc)
 
             # 知识库 / 记忆检索：检索范围由角色卡 knowledge_scope 决定
             #    （角色专属资料 lore_<cid> + 长期记忆 + 联网 + 情节片段）。
@@ -543,7 +577,7 @@ class ChatOrchestrator:
                         )
                 return profile_chunks
             except Exception as exc:  # noqa: BLE001
-                logger.warning("用户画像检索失败（不影响本轮回复）：%s", exc)
+                degrade(logger, "profile.retrieve", exc)
                 return []
 
         # 剧情图谱检索（第四路并行；未启用时为零成本空列表）
@@ -613,12 +647,36 @@ class ChatOrchestrator:
                 )
                 contributed: list[str] = []
                 web_contributed = False
+                trace_parts: list[str] = []
                 for item in results:
                     if isinstance(item, BaseException):
                         # 注册表内部已兜住通道异常；这里是"注册表自身炸了"的护栏的护栏。
-                        logger.warning("知识通道调度失败，本轮跳过该通道：%s", item)
+                        degrade(
+                            logger, "channels.dispatch", None, detail=str(item)
+                        )
+                        trace_parts.append("dispatch_error")
                         continue
                     name, res = item
+                    # 2026-12-21：登记通道自报的 trace（candidates/kept/elapsed_ms/
+                    # skip_reason）。此前这里只读 res.chunks、把 trace 整个丢掉，线上
+                    # 无从知道某通道"跑了没货"还是"根本没跑到"（retrieval_trace.py
+                    # 的三条硬纪律之一）。只记一行 INFO，不新增实例字段、不改返回契约。
+                    for entry in (getattr(res, "trace", None) or []):
+                        trace_parts.append(
+                            "%s ok=%s cand=%s kept=%s %sms%s"
+                            % (
+                                getattr(entry, "channel", name),
+                                getattr(entry, "ok", ""),
+                                getattr(entry, "candidates", 0),
+                                getattr(entry, "kept", 0),
+                                getattr(entry, "elapsed_ms", 0),
+                                (
+                                    " skip=" + str(entry.skip_reason)
+                                    if getattr(entry, "skip_reason", "")
+                                    else ""
+                                ),
+                            )
+                        )
                     bucket = self._CHANNEL_BUCKETS.get(name)
                     if bucket is None:
                         # 未映射的新通道：不猜归属（猜错=混排进别人的桶），只留告警。
@@ -638,8 +696,10 @@ class ChatOrchestrator:
                     buckets["lore"] = _dedupe_by_text(buckets["lore"])
                 if contributed:
                     logger.info("知识通道本轮供数：%s", ", ".join(contributed))
+                if trace_parts:
+                    logger.info("知识通道 trace：%s", " | ".join(trace_parts))
             except Exception as exc:  # noqa: BLE001
-                logger.warning("知识通道供数失败，本轮全部跳过：%s", exc)
+                degrade(logger, "channels.supply", exc)
                 return {"lore": [], "plot": [], "graph": [], "cmprag": []}
             return buckets
 
@@ -762,13 +822,81 @@ class ChatOrchestrator:
         )
         return build_repetition_block(phrases), phrases
 
+    def _memory_turns(self, chunks: list) -> list[dict]:
+        """把**长期记忆块**转成「历史对话」形态的 messages。
+
+        ## 为什么需要这一步（2026-12-08 实机实测，本节是本项目最容易踩的坑之一）
+
+        长期记忆原本以「（长期记忆）我最喜欢的颜色是深蓝色」的形式放进 **system** 提示词。
+        检索完全正确、块也确实在 prompt 里，但模型**一律无视**。实测证据链：
+
+        ================================================================  ==================
+        输入形态                                                            模型回答
+        ================================================================  ==================
+        system: 「（长期记忆）我最喜欢的颜色是深蓝色」                           「灰的，或者旧墨水那种颜色」（编造）
+        system: 「已知用户的生日是1990年3月5日。必须据此回答。」+ 问生日        「我不知道你的生日是哪天」
+        system: 「资料：用户的猫叫团子。」+ 问猫名                              「我不知道——你还没有告诉过我」
+        system: 「The user name is Alice. Answer accordingly.」+ 问名字        「I don't know—you haven't told me your name.」
+        **user/assistant 历史**：user「我最喜欢的颜色是深蓝色」→ 问颜色          「**你最喜欢的颜色是深蓝色**」✅
+        ================================================================  ==================
+
+        **结论**：该网关（`cn:deepseek-v4.1-flash`）对「system 里陈述用户事实 → 转述成
+        第二人称」这件事有**系统性缺陷**，中英文都一样。加约束词（"必须据此回答"）
+        只会让它更谨慎地说"我不知道"。但把同一事实以**历史对话**形态给出时，它完全认。
+
+        这不是本项目代码的 bug，是模型能力边界；但**产品行为**要求"角色记得用户说过的事"，
+        所以适配它：长期记忆额外以历史对话形态注入一份。
+
+        ## 为什么是"额外"而不是"取代"
+
+        - system 侧那份对**正常模型**更有效（system 权威性更高），不能删；
+        - 历史侧这份对**该缺陷网关**有效；
+        - 两边都给 = 两种模型都覆盖。代价是若干 token，
+          远小于"角色彻底记不住用户"这个产品级失败。
+
+        ## 形态与顺序
+
+        每条形如 ``user: 我最喜欢的颜色是深蓝色`` / ``assistant: 记住了。``
+        成对给出，紧接在真实历史**之前**。追问一句「记住了。」是为了让对话结构完整
+        （只有 user 没有 assistant 的孤立发言会让部分模型把它当"当前轮"重复回答）。
+
+        只转 **subject=user** 的记忆：assistant 的自述不该被当成用户事实。
+        """
+        turns: list[dict] = []
+        for c in chunks:
+            ns = str(getattr(c, "metadata", {}).get("namespace") or "")
+            if not (ns == "events" or ns.startswith("events:")):
+                continue
+            text = str(getattr(c, "text", "") or "").strip()
+            if not text:
+                continue
+            subj = str(getattr(c, "metadata", {}).get("subject") or "user").strip().lower()
+            # 2026-12-15 修：LLM 提取器（中文提示词）常把 subject 写成「用户」，
+            # 规则层写 "user"——同一份 events 文件里两种混着（data/knowledge/
+            # events%3Awu_ming_zhe.json 12 条里 6 条是「用户」）。旧判断只认严格
+            # "user"，于是那 6 条真记忆一条都进不了 history（长期记忆静默减半）。
+            # 写入侧已归一（event_extractor.normalize_subject），这里再兜一层存量数据。
+            if subj not in ("user", "用户", "我", "本人", "自己", "使用者"):
+                continue
+            turns.append({"role": "user", "content": text})
+            turns.append({"role": "assistant", "content": "记住了。"})
+        return turns
+
     async def _prepare_full(
         self, req: ChatRequest
-    ) -> tuple[str, EmotionInfo, str | None, PromptLayers | None]:
+    ) -> tuple[str, EmotionInfo, str | None, PromptLayers | None, list[dict]]:
         """前置阶段（步骤 1–4）：人设 + 情感 + 联网 + 知识检索，拼装提示词。
 
-        返回 (system_prompt, emotion_info, character_id, layers)。
+        返回 (system_prompt, emotion_info, character_id, layers, memory_turns)。
         layers 仅 P1-1 分层模式下非空（见 _build_prompt）。
+        memory_turns 是长期记忆的「历史对话形态」副本（见 ``_memory_turns``）。
+
+        ⚠️ **memory_turns 必须是返回值，不能存在 self 上**（2026-12-15 修，审查
+        P1-1）：旧实现写在 ``self._last_memory_turns`` 里，而 ChatOrchestrator 是
+        进程内单例、``_prepare_full`` 在会话锁**之外**执行——两个并发请求会互相
+        覆盖该字段：A 请求拿到 B 的长期记忆（串味），B 拿到 A 的。同为实例字段的
+        ``_last_layers`` 有同样问题（诊断快照串轮）。两者都改为返回，``self``
+        上不再保留任何「本轮」状态。
 
         该阶段只读、可并发，不触碰会话历史，故置于会话锁之外。
 
@@ -799,14 +927,16 @@ class ChatOrchestrator:
             graph_chunks,
             cmprag_chunks,
         )
-        return system_prompt, emotion_info, character_id, layers
+        # 长期记忆以「历史对话」形态再注入一份（见 _memory_turns 的实测证据链）。
+        memory_turns = self._memory_turns(chunks)
+        return system_prompt, emotion_info, character_id, layers, memory_turns
 
     async def _prepare(self, req: ChatRequest) -> tuple[str, EmotionInfo, str | None]:
-        """向后兼容的 3 元组入口：丢弃 layers（测试与旧调用方使用）。
+        """向后兼容的 3 元组入口：丢弃 layers / memory_turns（测试与旧调用方使用）。
 
         内部主路径（run/stream）走 _prepare_full 以拿到 P1-1 分层结构。
         """
-        prompt, emotion, character_id, _layers = await self._prepare_full(req)
+        prompt, emotion, character_id, _layers, _memory = await self._prepare_full(req)
         return prompt, emotion, character_id
 
     def _llm_extra(
@@ -918,11 +1048,13 @@ class ChatOrchestrator:
     async def _make_follow_ups(self, system_prompt: str, reply: str, llm: LLMPort | None = None) -> list[str]:
         """生成后续追问。默认返回静态兜底；开启 enable_dynamic_followups 时由 LLM 动态生成。
 
-        llm 参数：请求级 override 客户端（如有），缺省用全局 self._llm。
+        llm 参数：请求级 override 客户端（如有），缺省用当前全局实例（见 _current_llm）。
         """
         if not self._enable_dynamic_followups:
             return list(DEFAULT_FOLLOW_UPS)
-        gen = llm or self._llm
+        gen = llm or self._current_llm()
+        if gen is None:
+            return list(DEFAULT_FOLLOW_UPS)
         try:
             text = await gen.generate(
                 system=(
@@ -939,7 +1071,7 @@ class ChatOrchestrator:
             items = [it for it in items if it][:3]
             return items or list(DEFAULT_FOLLOW_UPS)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("动态后续问题生成失败，回退静态：%s", exc)
+            degrade(logger, "follow_ups.generate", exc)
             return list(DEFAULT_FOLLOW_UPS)
 
     async def _summarize_history(
@@ -951,7 +1083,7 @@ class ChatOrchestrator:
         """对话历史过长时，把较旧的一半压缩为一段摘要，保留最近若干轮，避免上下文溢出。
 
         仅在 enable_history_summary 且长度超过阈值时触发；失败则原样返回。
-        llm 参数：请求级 override 客户端（如有），缺省用全局 self._llm。
+        llm 参数：请求级 override 客户端（如有），缺省用当前全局实例（见 _current_llm）。
         session_id：用于摘要落盘复用——已覆盖的旧片段直接复用上次摘要，
         只对新片段做增量压缩，避免每轮重复烧 token。
         """
@@ -961,7 +1093,9 @@ class ChatOrchestrator:
             return history
         keep = max(self._history_summary_threshold // 2, 2)
         old, recent = history[:-keep], history[-keep:]
-        gen = llm or self._llm
+        gen = llm or self._current_llm()
+        if gen is None:
+            return history
 
         # 增量复用：读取上次摘要，跳过已覆盖的旧片段
         saved = (
@@ -1004,14 +1138,20 @@ class ChatOrchestrator:
                     {"role": "user", "content": "【历史摘要】" + merged}
                 ] + recent
         except Exception as exc:  # noqa: BLE001
-            logger.warning("对话历史摘要失败，使用原历史：%s", exc)
+            degrade(logger, "history.summarize", exc)
         # 增量失败回退旧摘要（若有）；否则原历史
         if old_summary:
             return [{"role": "user", "content": "【历史摘要】" + old_summary}] + recent
         return history
 
     async def _persist(self, req: ChatRequest, reply: str, character_id: str | None) -> None:
-        """在会话锁内调用：写历史 + 长期记忆合并/清理 + 用户画像提取。"""
+        """在会话锁内调用：写历史 + 轮次计数，然后把记忆抽取排到**锁外**后台执行。
+
+        审查 P2-4：原实现在会话锁内、`return` 之前同步做事件抽取与画像提取
+        （两者都可能调 LLM，超时 10s）。命中周期的那一轮，`/chat` 与 QQ 回复要等
+        抽取完成才返回，流式接口的 `done` 同样被拖住，期间同会话下一轮请求排队。
+        现在只把「历史落盘 + 轮次计数」留在锁内，抽取改为锁外后台任务（按会话串行）。
+        """
         if self._session_memory:
             # 批量写盘：一轮对话一次落盘（写放大减半，减少事件循环内同步 IO）
             self._session_memory.append_many(
@@ -1026,58 +1166,162 @@ class ChatOrchestrator:
                 self._turn_counts.pop(old_sid, None)
                 self._consolidated_cursor.pop(old_sid, None)
                 self._profile_cursor.pop(old_sid, None)
+        # 锁外后台：命中周期才排任务（判断本身是纯计算，留在锁内无 IO）
+        due = self._memory_work_due(sid)
+        if any(due):
+            self._schedule_memory_work(sid, character_id, due)
+
+    def _memory_work_due(self, sid: str) -> tuple[bool, bool]:
+        """本轮该做哪类长期记忆工作：(consolidate?, profile_extract?)。
+
+        ⚠️ 2026-12-15 修（审查 P2-1）：返回**调度时刻**的判定结果，而不是一个
+        bool 让后台任务醒来时再查 `_turn_counts`。旧实现是在 ``_run_memory_work``
+        里重新用 ``count % every == 0`` 判定——而任务被 `await prev` 排队期间计数
+        已经又涨了几轮，``count % 6`` 不再为 0 → **本轮该跑的沉淀被跳过**，
+        而且游标不推进，要等下一个 6 的倍数才补。表现为「长期记忆时灵时不灵」，
+        没有任何报错。把 due 快照传下去即根除。
+        """
+        count = self._turn_counts.get(sid, 0)
+        if not self._session_memory:
+            return (False, False)
+        do_consolidate = bool(
+            self._enable_longterm
+            and self._memory_tier is not None
+            and count % self._consolidate_every == 0
+        )
+        do_profile = bool(
+            self._enable_profile
+            and self._user_profile is not None
+            and count % self._profile_extract_every == 0
+        )
+        return (do_consolidate, do_profile)
+
+    def _schedule_memory_work(
+        self,
+        sid: str,
+        character_id: str | None,
+        due: tuple[bool, bool] = (True, True),
+    ) -> None:
+        """把记忆抽取排到后台，并保证**同一会话**串行（审查 P2-4）。
+
+        任务必须持强引用（下面的 dict 即是）：asyncio 只持弱引用，
+        不保存的话任务可能被 GC 中途取消，记忆就静默丢了。
+
+        ``gen`` 是该会话的「清理代次」：`clear_session` 会 +1，使在途任务在
+        写完任何东西之前自己退出（否则清空后旧任务把刚删的历史又沉淀回去，
+        「点了清空记忆，下轮角色还记得」）。
+        """
+        prev = self._memory_tasks.get(sid)
+        gen = self._session_generations.get(sid, 0)
+        task = asyncio.create_task(
+            self._drain_memory_work(prev, sid, character_id, due, gen),
+            name=f"memory-work:{sid}",
+        )
+        self._memory_tasks[sid] = task
+        task.add_done_callback(functools.partial(self._forget_memory_task, sid))
+
+    def _forget_memory_task(self, sid: str, task: "asyncio.Task") -> None:
+        """任务结束即摘掉引用（若它仍是该会话的链头）。"""
+        if self._memory_tasks.get(sid) is task:
+            self._memory_tasks.pop(sid, None)
+
+    async def _drain_memory_work(
+        self,
+        prev: "asyncio.Task | None",
+        sid: str,
+        character_id: str | None,
+        due: tuple[bool, bool] = (True, True),
+        gen: int = 0,
+    ) -> None:
+        """先等上一个同会话任务结束（保证顺序），再执行抽取。"""
+        if prev is not None and not prev.done():
+            try:
+                await prev
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        await self._run_memory_work(sid, character_id, due, gen)
+
+    async def drain_memory_work(self) -> None:
+        """等待所有在途记忆任务结束（关闭期调用，避免 LLM 客户端先被关掉）。"""
+        pending = [t for t in list(self._memory_tasks.values()) if not t.done()]
+        for task in pending:
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+    async def _run_memory_work(
+        self,
+        sid: str,
+        character_id: str | None,
+        due: tuple[bool, bool] | None = None,
+        gen: int = 0,
+    ) -> None:
+        """锁外执行长期记忆合并（第 6 步）与用户画像提取（第 7 步）。
+
+        ``due`` 是调度时刻的快照（见 `_memory_work_due`）；None 时退回按当前
+        计数判定（兼容旧调用/测试直接调本方法）。
+        """
+        if due is None:
+            due = self._memory_work_due(sid)
+        do_consolidate, do_profile = due
+
+        def _stale() -> bool:
+            """clear_session 之后在途任务必须自己放弃（否则把清掉的历史又写回）。"""
+            return self._session_generations.get(sid, 0) != gen
+
         # 6) 长期记忆合并 + 衰减清理
-        if self._enable_longterm and self._memory_tier is not None and self._session_memory:
-            if self._turn_counts[sid] % self._consolidate_every == 0:
-                try:
-                    history = self._session_memory.get_history(sid)
-                    cursor = self._consolidated_cursor.get(sid, 0)
-                    # 只沉淀「游标之后」的新轮次，避免整段重复写入（旧实现每次都写最近8条，冗余膨胀）
-                    turns = [
-                        {"role": t["role"], "content": t["content"]}
-                        for t in history[cursor:]
-                    ]
-                    if turns:
-                        if self._enable_event_extract:
-                            # 结构化提取（升级方案 C）：事实/事件逐条写入
-                            entries = await extract_event_entries(
-                                turns,
-                                rule=self._event_rule,
-                                llm=self._event_llm,
-                                llm_available=self._event_llm is not None,
+        if (
+            do_consolidate
+            and not _stale()
+            and self._enable_longterm
+            and self._memory_tier is not None
+            and self._session_memory
+        ):
+            try:
+                cursor = self._cursor_value(sid, "consolidated_ts")
+                # 只沉淀「游标之后」的新轮次，避免整段重复写入（旧实现每次都写最近8条，冗余膨胀）
+                turns, last_ts = self._session_memory.get_history_since(sid, cursor)
+                if turns:
+                    if self._enable_event_extract:
+                        # 结构化提取（升级方案 C）：事实/事件逐条写入
+                        entries = await extract_event_entries(
+                            turns,
+                            rule=self._event_rule,
+                            llm=self._event_llm,
+                            llm_available=self._event_llm is not None,
+                        )
+                        if entries and not _stale():
+                            await self._memory_tier.consolidate_entries(
+                                sid, entries, character_id=character_id
                             )
-                            if entries:
-                                await self._memory_tier.consolidate_entries(
-                                    sid, entries, character_id=character_id
-                                )
-                            else:
-                                # 提取为空（如无重要性内容）：回退整段合并保底
-                                await self._memory_tier.consolidate(
-                                    sid, turns, character_id=character_id
-                                )
-                        else:
+                        elif not entries and not _stale():
+                            # 提取为空（如无重要性内容）：回退整段合并保底
                             await self._memory_tier.consolidate(
                                 sid, turns, character_id=character_id
                             )
-                        self._consolidated_cursor[sid] = len(history)
+                    elif not _stale():
+                        await self._memory_tier.consolidate(
+                            sid, turns, character_id=character_id
+                        )
+                    if not _stale():
+                        self._set_cursor(sid, "consolidated_ts", last_ts)
+                if not _stale():
                     self._memory_tier.prune(character_id=character_id)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("长期记忆合并失败：%s", exc)
+            except Exception as exc:  # noqa: BLE001
+                degrade(logger, "memory.consolidate", exc)
         # 7) 用户画像提取（独立调度：每 profile_extract_every 轮一次；异常不影响主流程）
         if (
-            self._enable_profile
+            do_profile
+            and not _stale()
+            and self._enable_profile
             and self._user_profile is not None
             and self._session_memory
-            and self._turn_counts[sid] % self._profile_extract_every == 0
         ):
             try:
-                history = self._session_memory.get_history(sid)
-                cursor = self._profile_cursor.get(sid, 0)
-                # 只提取「游标之后」的新轮次（复用 consolidate 的切片语义，独立推进）
-                turns = [
-                    {"role": t["role"], "content": t["content"]}
-                    for t in history[cursor:]
-                ]
+                cursor = self._cursor_value(sid, "profile_ts")
+                # 只提取「游标之后」的新轮次（复用 consolidate 的时间戳语义，独立推进）
+                turns, last_ts = self._session_memory.get_history_since(sid, cursor)
                 if turns:
                     entries = await extract_profile_entries(
                         turns,
@@ -1085,27 +1329,103 @@ class ChatOrchestrator:
                         llm=self._profile_llm,
                         llm_available=self._profile_llm is not None,
                     )
-                    if entries:
+                    if entries and not _stale():
+                        # source_round 用累计轮次（历史可能被截断，len(history) 会倒退）
                         await self._user_profile.upsert(
-                            entries, source_round=len(history)
+                            entries, source_round=self._turn_counts.get(sid, 0)
                         )
-                    self._profile_cursor[sid] = len(history)
+                    if not _stale():
+                        self._set_cursor(sid, "profile_ts", last_ts)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("用户画像提取失败（不影响主流程）：%s", exc)
+                degrade(logger, "memory.profile", exc)
+
+    # ── 沉淀游标（时间戳锚定，随会话持久化） ──
+    _CURSOR_KEYS = ("consolidated_ts", "profile_ts")
+
+    def _load_cursors(self, sid: str) -> None:
+        """首次访问某会话的**任一**游标时，把两个游标一起从盘上装进内存缓存。
+
+        为什么必须一起装（2026-12-15 修，审查 P0-2）：两个游标存在**同一文件**
+        （``<sid>.cursor.json``），而 ``_set_cursor`` 会把两个缓存合并后整文件
+        覆盖写回。旧实现只装"被读的那个 key"到它自己的 cache，另一个 cache
+        仍是空 → 合并写回时把**另一个游标写成 0.0**：
+
+            _cursor_value(sid, "consolidated_ts") -> 100.0（只装了 consolid_ts）
+            _set_cursor(sid, "profile_ts", 300)  -> 写 {consolidated_ts: 0.0, profile_ts: 300}
+
+        后果是另一条沉淀链每轮把游标归零 → 整段历史被**重复沉淀**（LLM 调用
+        白费、长期记忆重复膨胀）。一次装两个即根除。
+        """
+        if sid in self._consolidated_cursor and sid in self._profile_cursor:
+            return
+        persisted = (
+            self._session_memory.get_cursor(sid) if self._session_memory else {}
+        )
+        persisted = persisted if isinstance(persisted, dict) else {}
+        self._consolidated_cursor.setdefault(
+            sid, float(persisted.get("consolidated_ts", 0.0) or 0.0)
+        )
+        self._profile_cursor.setdefault(
+            sid, float(persisted.get("profile_ts", 0.0) or 0.0)
+        )
+
+    def _cursor_value(self, sid: str, key: str) -> float:
+        """读取某会话某类游标；首次访问时从会话目录加载（跨重启不重复沉淀）。"""
+        self._load_cursors(sid)
+        cache = (
+            self._consolidated_cursor if key == "consolidated_ts" else self._profile_cursor
+        )
+        return float(cache.get(sid, 0.0) or 0.0)
+
+    def _set_cursor(self, sid: str, key: str, value: float) -> None:
+        """推进游标并落盘（两个游标合并写同一文件，避免互相覆盖）。"""
+        self._load_cursors(sid)  # 先补齐**另一个**游标，否则会把对方写回 0.0
+        cache = (
+            self._consolidated_cursor if key == "consolidated_ts" else self._profile_cursor
+        )
+        cache[sid] = float(value)
+        if self._session_memory:
+            # 两个游标各从**自己的**缓存取（cache 按 sid 为键，不是按 cursor key）。
+            # 旧代码写的是 `cache.get(k, 0.0)`（k 是 cursor key）→ 永远取不到 →
+            # 落盘的 cursor 恒为 {0.0, 0.0}（重启后全部历史重新沉淀）。2026-12-15 修。
+            self._session_memory.save_cursor(
+                sid,
+                {
+                    "consolidated_ts": float(
+                        self._consolidated_cursor.get(sid, 0.0) or 0.0
+                    ),
+                    "profile_ts": float(self._profile_cursor.get(sid, 0.0) or 0.0),
+                },
+            )
+
+    def _current_llm(self) -> LLMPort | None:
+        """取当前全局 LLM 实例（审查 P1-2）。
+
+        优先走 ``llm_factory``（每轮按最新配置取，工厂内部有单例缓存）；
+        未注入工厂时退回启动时注入的 ``self._llm``（旧行为，脚本/测试不变）。
+        工厂抛错时兜底回旧实例，不让一次配置异常打死整轮对话。
+        """
+        if self._llm_factory is None:
+            return self._llm
+        try:
+            return self._llm_factory()
+        except Exception as exc:  # noqa: BLE001
+            degrade(logger, "llm.current", exc)
+            return self._llm
 
     def _resolve_llm(self, req: ChatRequest) -> tuple[LLMPort, bool]:
-        """决定本轮生成用哪个 LLM 客户端：DI 注入优先，请求级 override 次之。
+        """决定本轮生成用哪个 LLM 客户端：请求级 override 优先，其次当前全局实例。
 
-        语义与既有约定一致（见 :669 / :708 的 ``gen = llm or self._llm``）：
+        语义：
 
-        - ``req.llm`` 为 None 或全字段缺省 → **直接用构造函数注入的 self._llm**，
-          不经过工厂（避免被全局 build_llm 抢占，DI 失效）；返回
-          needs_aclose=False，调用方不得 aclose 长生命周期实例。
-        - 仅当 ``req.llm`` 确有字段时（前端「模型切换」），才交由
-          ``build_llm_from_config`` 重建；其 needs_aclose=True 表示一次性客户端
-          （含请求级 api_key），调用方**必须**在 finally 中 aclose，否则泄漏
-          httpx 连接池。
-        - 未注入 ``self._llm``（少数脚本以 llm=None 构造）时回退工厂，保持旧行为。
+        - ``req.llm`` 有字段（前端「模型切换」）→ 交由 ``build_llm_from_config``
+          重建；needs_aclose=True 表示一次性客户端（可能含请求级 api_key），
+          调用方**必须**在 finally 中 aclose，否则泄漏 httpx 连接池。
+        - ``req.llm`` 为 None 或全字段缺省 → 用 ``_current_llm()`` 取当前全局实例。
+          注入了 ``llm_factory`` 时取到的是**按最新配置**构建的实例，因此
+          `/api/llm/switch` 的热重载对 QQ 渠道与不带 override 的 `/chat` 一并生效
+          （审查 P1-2）；未注入工厂时等价于旧的 ``self._llm``。工厂返回的是
+          长生命周期单例，needs_aclose=False，调用方不得 aclose。
         """
         override = req.llm
         has_override = override is not None and any(
@@ -1118,9 +1438,13 @@ class ChatOrchestrator:
                 override.timeout,
             )
         )
-        if has_override or self._llm is None:
+        if has_override:
             return build_llm_from_config(get_settings(), override)
-        return self._llm, False
+        current = self._current_llm()
+        if current is None:
+            # 少数脚本以 llm=None 且未注入工厂构造：回退工厂建一个，保持旧行为。
+            return build_llm_from_config(get_settings(), None)
+        return current, False
 
     async def run(self, req: ChatRequest) -> OrchestratorResult:
         """非流式入口（POST /chat 与 QQ 通道主路径）。
@@ -1128,8 +1452,8 @@ class ChatOrchestrator:
         与 stream() 的差别：生成后做复读抑制校验 + P1-4 角色一致性自检——
         命中时追加「重写指令」重试（流式 token 已发出无法撤回，故仅此路径重试）。
         """
-        system_prompt, emotion_info, character_id, layers = await self._prepare_full(
-            req
+        system_prompt, emotion_info, character_id, layers, memory_turns = (
+            await self._prepare_full(req)
         )
         # 复读抑制需要角色卡示例句：轻量同步重取（_prepare 未返回 card_obj）
         _, _, card_obj = self._resolve_context(req)
@@ -1143,6 +1467,13 @@ class ChatOrchestrator:
                     else None
                 )
                 history = await self._summarize_history(history, llm, req.session_id)
+                # 长期记忆以历史对话形态前置（见 _memory_turns 的实测证据链）：
+                # 该网关只认"用户自己说过"的形态，system 里的陈述一律被无视。
+                # 放在真实历史**之前**，保证真实近因对话仍占最强位置。
+                # 用本轮的 memory_turns（_prepare_full 的返回值），不读实例字段——
+                # 否则并发请求会互相读到对方那轮的长期记忆。
+                if memory_turns:
+                    history = list(memory_turns) + list(history or [])
                 # 复读抑制（负向提示）：历史/角色卡示例 → 禁用短语 → 注入提示词末尾。
                 # 直接追加在 _prepare 产出的 system_prompt 末尾（与 build_roleplay_prompt
                 # 的追加位置一致，均位于最末位、紧贴生成点）；无禁用短语时零变化。
@@ -1336,6 +1667,13 @@ class ChatOrchestrator:
             graph_chunks,
             cmprag_chunks,
         )
+        # 长期记忆以「历史对话」形态注入（见 _memory_turns 的实测证据链）。
+        # ⚠️ 必须在这里**再算一次**：`stream()` 为了"情感事件先于检索结果发出"，
+        # 自己内联执行了检索 + `_build_prompt`，**并不调用 `_prepare_full`**。
+        # 修掉「只在 _prepare_full 里算 → 网页端 0/4 召回」的那次缺陷时，它是写到
+        # `self._last_memory_turns` 的；2026-12-15 再修：该实例字段在并发请求间
+        # 互相覆盖（_prepare_full 在会话锁外执行），故改为**本轮局部变量**。
+        memory_turns = self._memory_turns(chunks)
         # 请求级 LLM override：前端模型切换；无 override 时用 DI 注入的 self._llm
         llm, needs_aclose = self._resolve_llm(req)
         try:
@@ -1346,6 +1684,11 @@ class ChatOrchestrator:
                     else None
                 )
                 history = await self._summarize_history(history, llm, req.session_id)
+                # 长期记忆以历史对话形态前置（见 _memory_turns 的实测证据链）：
+                # 该网关只认"用户自己说过"的形态，system 里的陈述一律被无视。
+                # 放在真实历史**之前**，保证真实近因对话仍占最强位置。
+                if memory_turns:
+                    history = list(memory_turns) + list(history or [])
                 # 复读抑制（负向提示）：预防注入；流式 token 已发出无法撤回，
                 # 故不做生成后重试（重试仅在非流式 run() 路径）。
                 block, _ = self._repetition_guard(
@@ -1391,11 +1734,32 @@ class ChatOrchestrator:
         """清空某会话的记忆（前端「清空记忆」按钮调用）。
 
         同时回收该会话的轮次计数与异步锁，避免长期运行下的内存泄漏。
+
+        ⚠️ 2026-12-15 修（审查 P2-1）：**在途记忆任务必须作废**。旧实现只
+        ``pop`` 掉 `_memory_tasks` 的引用——任务本身还在跑，等它醒来会把
+        ``clear()` 刚删掉的历史重新沉淀进长期记忆/画像，并写回游标。
+        用户看到的是「点了清空记忆，下一轮角色还是记得刚才的事」。
+        这里做两件事：① 代次 +1（任务在每次写盘前检查，见 `_run_memory_work`
+        的 `_stale()`）；② `cancel()` 让它尽早停在 await 点（不依赖它恰好
+        在检查点）。cancel 是**协作式**的：若任务正卡在某个被 shield 的
+        executor 调用里，代次检查仍然兜住写回。
         """
         cleared = self._session_memory.clear(session_id) if self._session_memory else False
         self._turn_counts.pop(session_id, None)
         self._consolidated_cursor.pop(session_id, None)
         self._profile_cursor.pop(session_id, None)
+        task = self._memory_tasks.pop(session_id, None)
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except RuntimeError:
+                # 事件循环已关闭（脚本收尾/测试清理）：cancel 无处投递，
+                # 代次检查仍保证它不会再写回任何东西。
+                pass
+        # 代次 +1：作废所有带着旧代次在途的任务（含排队中的 prev 链）
+        self._session_generations[session_id] = (
+            self._session_generations.get(session_id, 0) + 1
+        )
         # 若有请求仍持有/等待该会话锁，保留锁对象，避免新请求拿到新锁后与在途请求并发。
         lock = self._session_locks.get(session_id)
         if lock is not None and not lock.locked() and not getattr(lock, "_waiters", None):

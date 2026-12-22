@@ -312,7 +312,7 @@ class SynthesisQueue:
             if not future.done():
                 future.set_result(result)
             return result
-        except BaseException as exc:  # noqa: BLE001 - 异常也要转给合并的等待者
+        except BaseException as exc:
             if not future.done():
                 future.set_exception(exc)
                 # 无人 await 的 future 上挂异常会触发 "exception was never retrieved"

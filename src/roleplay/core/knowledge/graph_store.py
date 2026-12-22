@@ -167,7 +167,7 @@ class GraphStore:
         self._load_entity_count = 0
         try:
             exists = self._path.exists()
-        except OSError as exc:  # noqa: BLE001
+        except OSError as exc:
             self._load_error = f"路径不可访问：{exc}"
             logger.error("图谱状态检查失败 %s：%s", self._path, exc)
             return
@@ -271,7 +271,7 @@ class GraphStore:
         if not self._path.parent.exists():
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
-            except OSError as exc:  # noqa: BLE001
+            except OSError as exc:
                 logger.warning("图谱目录创建失败 %s：%s", self._path.parent, exc)
                 return
         payload = {
@@ -287,7 +287,7 @@ class GraphStore:
                 json.dumps(payload, ensure_ascii=False), encoding="utf-8"
             )
             tmp.replace(self._path)
-        except OSError as exc:  # noqa: BLE001
+        except OSError as exc:
             logger.warning("图谱落盘失败 %s：%s", self._path, exc)
 
     def set_fingerprint(

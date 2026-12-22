@@ -44,7 +44,15 @@ RELATIVE_SCORE_GATE = 0.85
 # 实测（2026-09-12 真实对话诊断）5 块只剩 2 块，而答案块常在第 3~5 位
 # （「Baccarola, at last you've graced us with your presence」0.750 被丢，
 #   「That lump of flesh is...Arcana?」0.840 被丢）。故这两组只留绝对下限。
-BUDGETED_SCORE_GROUPS = ("plot_graph", "plot_lexical", "cmprag")
+#
+# 2026-12-21 新增两组（实测见 docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md）：
+#   · ``graph``    —— lore 关系图谱（`via="graph"`，分数 = (src_ppr+dst_ppr)×conf ≈0.15–0.45）。
+#     旧实现被归入 ``vector`` 组，与 top1≈1.0 的 lore 向量分共用一个 0.85 相对门，
+#     339 评测查询里 63 条命中、175 块中 12 条查询丢块（如 [0.38,0.359,0.27]→2 块）。
+#     上游 `graph_max_chunks=3` 已按条数限量，注入层另有 graph_context_max_chars 独立预算。
+#   · ``reminder`` —— 用户画像里的重要日期提醒行（``metadata.type=="reminder"``，score 恒 1.0）。
+#     与画像检索条目同组时，1.0 的 top1 会把 0.85×1.0 的门变成「其余画像全灭」的硬切。
+BUDGETED_SCORE_GROUPS = ("plot_graph", "plot_lexical", "cmprag", "graph", "reminder")
 
 
 def _score_group(meta: dict) -> str:
@@ -59,7 +67,9 @@ def _score_group(meta: dict) -> str:
     | ``plot_graph`` | 剧情图谱（三通道 RRF 融合后归一到分数带） | 0.6–1.0 |
     | ``plot_lexical`` | 剧情词法兜底（同一分数带内归一） | 0.6–1.0 |
     | ``cmprag`` | 图 RAG 剧本原文（按名次归一到分数带） | 0.6–1.0 |
+    | ``graph`` | lore 关系图谱（PPR 边分 × confidence，未归一） | 0.15–0.45 |
     | ``profile`` | 用户画像（余弦 × 重要性） | 0–1 |
+    | ``reminder`` | 用户画像·重要日期提醒行（固定 1.0，与检索条目不同尺度） | 1.0 |
 
     历史缺陷：合并列表后套同一个 ``0.85 × top1``，导致 lore 命中强时长期记忆
     被整段丢弃、剧情图谱块被词法块挤掉（见 deliverables/rag-graphrag-audit）。
@@ -80,9 +90,18 @@ def _score_group(meta: dict) -> str:
     # 故豁免相对门，只受绝对下限约束。
     if via == "cmprag":
         return "cmprag"
+    # lore 关系图谱（graph_search 产出，via="graph"）：独立成组 + 豁免相对门。
+    # 见 BUDGETED_SCORE_GROUPS 的 2026-12-21 注释与同处实测。
+    if via == "graph":
+        return "graph"
     ns = str(meta.get("namespace") or "")
     if ns.startswith("events"):
         return "events"
+    # 重要日期提醒行：orchestrator 以 score=1.0 插入画像列表，与画像检索条目
+    # （余弦×重要性×置信×衰减，通常 <1）不同尺度。混在 profile 组时 0.85×1.0
+    # 的门会把同一批的画像条目全部滤掉（实测 [0.62,0.58] → 0 条）。
+    if str(meta.get("type") or "") == "reminder":
+        return "reminder"
     if ns.startswith("profile"):
         return "profile"
     return "vector"
@@ -224,6 +243,46 @@ def _source_label(meta: dict) -> str:
     return f"{base}·{section}" if section else base
 
 
+#: 长期记忆（events 命名空间）命中时的**强化指令**。
+#:
+#: ## 为什么需要它（2026-12-08 实机对话暴露）
+#
+# 角色卡的 `prompt_config.rag` header 是为**大段 lore 资料**写的，里面有三句
+# 对「单条长期记忆」是**反向暗示**的话：
+#
+#   - 「可以只取其中一个细节……**甚至可以记错**（如果它本来就模糊）」
+#   - 「**只挑和眼前这句话有关的一两点**」（暗示"可以不全用"）
+#   - 「片段里没有的，就说**记不清、不知道**」（暗示"先说不知道"）
+#
+# 实测后果：用户问「我最喜欢什么颜色？」，检索**正确命中**
+# 「我最喜欢的颜色是深蓝色」（块就在提示词里），但模型回答「灰的，或者旧墨水那种颜色」——
+# 它凭空编了一个，因为 header 告诉它"可以记错"。
+# 再问「我讨厌什么天气？」，命中「我讨厌下雨天，会头疼」，模型回答
+# 「这个我还真记不清了」——因为 header 告诉它"可以先说不知道"。
+#
+# **当记忆只有 1-3 条时，这几句的概率性授权会压倒那唯一一条事实。**
+# 所以命中长期记忆时追加一段**确定性强**的指令：直接给出事实，不要编。
+# 这段放在资料条目**之前**（离 header 最近处），并显式覆盖前述概率性措辞。
+_MEMORY_DIRECTIVE = (
+    "【长期记忆使用要求（优先于上面的资料守则）】\n"
+    "上面标着「长期记忆」的条目是**用户本人亲口说过的事实**，不是模糊的剧情片段。\n"
+    "- 用户问到这些事实时（名字/喜好/身份/住址/关系等），**必须直接照实回答**，"
+    "不要编造、不要替换成别的、也不要说记不清；\n"
+    "- 这些事实**不适用**上文里「可以记错」「只挑一两点」的宽松措辞——那是给剧情资料的，"
+    "不是给用户自述的；\n"
+    "- 只有在长期记忆里**确实没有**相关条目时，才可以说不记得。"
+)
+
+
+def _has_longterm_memory(chunks: list[RetrievedChunk]) -> bool:
+    """该批结果里是否含长期记忆（`events` / `events:<cid>` 命名空间）条目。"""
+    for c in chunks:
+        ns = str(c.metadata.get("namespace") or "")
+        if ns == "events" or ns.startswith("events:"):
+            return True
+    return False
+
+
 def build_rag_context(
     chunks: list[RetrievedChunk], max_chars: int = 3200, header: str | None = None
 ) -> str:
@@ -231,16 +290,24 @@ def build_rag_context(
 
     条目格式（P0-4）：``（来源标签）正文`` —— 去掉改造前的 ``[1] (来源) 正文``
     编号与半角括号，弱化「引用/清单」感，让模型把资料当成记忆碎片而非参考资料。
+
+    含长期记忆时会在条目**之前**插入 :data:`_MEMORY_DIRECTIVE`（见那里的事故说明）。
     """
     usable = _filter_chunks(chunks)
     if not usable:
         return ""
     lines: list[str] = [header or _CONTEXT_HEADER, ""]
+    if _has_longterm_memory(usable):
+        lines.append(_MEMORY_DIRECTIVE)
+        lines.append("")
     used = 0
     for c in usable:
         text = c.text.strip()
+        # 2026-12-21：装不下的块**跳过**而不是 break——后面的短块还能补位。
+        # 旧实现一遇超预算块就停，预算剩余再多也不会给后面的块（实测 2800
+        # 预算下 compendium 三块全装下的只有 20.7%，p90 浪费 991 字）。
         if used + len(text) > max_chars and used > 0:
-            break
+            continue
         # 单块就超预算时截断（与 build_plot_context 对齐），保证整块不突破预算
         if len(text) > max_chars:
             text = text[:max_chars].rstrip() + "…"
@@ -268,7 +335,7 @@ def build_plot_context(
     for c in usable:
         text = c.text.strip()
         if used + len(text) > max_chars and used > 0:
-            break
+            continue  # 跳过长块，让后面的短块补位（见 build_rag_context 注释）
         # 单块就超预算时截断（语料块偶有超长段落），保证整块不突破预算
         if len(text) > max_chars:
             text = text[:max_chars].rstrip() + "…"
@@ -312,7 +379,7 @@ def build_graph_context(
         if edge:
             block = f"{block}\n（关系）{edge}"
         if used + len(block) > max_chars and used > 0:
-            break
+            continue  # 跳过长块，让后面的短块补位
         if len(block) > max_chars:
             block = block[:max_chars].rstrip() + "…"
         used += len(block)
@@ -356,7 +423,7 @@ def build_cmprag_context(
     for c in usable:
         text = c.text.strip()
         if used + len(text) > max_chars and used > 0:
-            break
+            continue  # 跳过长块，让后面的短块补位（三块全装下率 20.7% → 见审查文档）
         # 单块就超预算时截断（语料块偶有超长段落），保证整块不突破预算
         if len(text) > max_chars:
             text = text[:max_chars].rstrip() + "…"
@@ -379,10 +446,10 @@ def build_profile_context(
         return ""
     lines: list[str] = [header or _PROFILE_HEADER, ""]
     used = 0
-    for i, c in enumerate(usable, 1):
+    for c in usable:
         text = c.text.strip()
         if used + len(text) > max_chars and used > 0:
-            break
+            continue  # 跳过长块，让后面的短块补位
         used += len(text)
         lines.append(f"- ({_source_label(c.metadata)}) {text}")
     return "\n".join(lines)

@@ -19,6 +19,8 @@ import logging
 import math
 import re
 
+import numpy as np
+
 from ..types import RetrievedChunk
 from .graph_ppr import hop_distance, personalized_pagerank
 from .graph_store import GraphStore, chunk_text_hash, norm_name
@@ -71,6 +73,8 @@ class GraphSearcher:
         self._entities_cache: list[dict] | None = None
         self._evidence_index: dict[str, dict] | None = None
         self._evidence_index_version: object = None
+        # 实体名向量矩阵缓存（见 `_vector_scores`）：按查询维度分桶，首次向量链接时构建。
+        self._vec_cache: dict[int, tuple[list[str], np.ndarray | None, np.ndarray | None, np.ndarray]] = {}
 
     # ── 实体链接 ──
     def _entities(self) -> list[dict]:
@@ -125,28 +129,78 @@ class GraphSearcher:
         """实体名向量链接（离线预算好 vec；查询侧一次嵌入）。"""
         if self.embedder is None:
             return {}
-        vecs = [
-            (str(e.get("id")), e.get("vec"))
-            for e in self._entities()
-            if e.get("vec")
-        ]
-        if not vecs:
+        if not any(e.get("vec") for e in self._entities()):
             return {}
         try:
             qv = self.embedder.embed_query(query)
         except Exception as exc:  # noqa: BLE001 —— 嵌入失败不影响主链路
             logger.warning("图谱实体链接嵌入失败（跳过图谱路）：%s", exc)
             return {}
-        scored = [
-            (eid, _cosine(qv, vec))
-            for eid, vec in vecs
-        ]
-        scored.sort(key=lambda kv: kv[1], reverse=True)
+        scored = self._vector_scores(qv)
         return {
             eid: round(s, 4)
             for eid, s in scored[:3]
             if s >= self.link_threshold
         }
+
+    def _vector_scores(self, qv) -> list[tuple[str, float]]:
+        """``[(eid, cosine)]``，按分数降序（平局按实体原始顺序——与旧 ``list.sort`` 稳定排序一致）。
+
+        2026-12-21：旧实现对 3,846 个实体逐个调纯 Python ``_cosine``（每实体两次
+        ``sum`` 生成器 + 两次 ``sqrt``）——实测 **506 ms/次**（不含嵌入），而 339 条
+        评测查询里 51 条（15%）走这条兜底。改为：构造期一次性物化「实体名向量矩阵 +
+        行范数」缓存，查询侧一次 ``matrix @ q``（与 ``knowledge/vector_index.py``
+        同一思路）。数学定义逐项保持与 ``_cosine`` 一致：
+        ``(A[i]·q)/(‖A[i]‖·‖q‖)``；维度不一致或范数为 0 的条目得 0 分（与旧实现相同）。
+        """
+        q = np.asarray(qv, dtype=np.float64)
+        dim = int(q.shape[0])
+        eids, matrix, norms, row_idx = self._vector_matrix(dim)
+        n = len(eids)
+        scores = np.zeros(n, dtype=np.float64)
+        qnorm = float(np.linalg.norm(q)) if dim else 0.0
+        if matrix is not None and qnorm > 0.0:
+            dots = matrix @ q
+            denom = norms * qnorm
+            valid = denom > 0.0
+            vals = np.zeros_like(dots)
+            vals[valid] = dots[valid] / denom[valid]
+            scores[row_idx] = vals
+        # 稳定降序：主键 -score，次键原下标（np.lexsort 以最后一个键为主键）
+        order = np.lexsort((np.arange(n), -scores))
+        return [(eids[i], float(scores[i])) for i in order]
+
+    def _vector_matrix(self, dim: int):
+        """按查询维度 ``dim`` 缓存的 ``(eids, matrix, norms, row_idx)``。
+
+        ``eids`` 为**全部**带 ``vec`` 的实体（原始顺序）；``matrix``/``norms`` 只含
+        ``len(vec)==dim`` 的行，``row_idx`` 是它们在 ``eids`` 中的下标（其余实体
+        在 ``_vector_scores`` 里保持 0 分——与旧 ``_cosine`` 维度不一致返回 0 等价）。
+        """
+        cached = self._vec_cache.get(dim)
+        if cached is not None:
+            return cached
+        eids: list[str] = []
+        rows: list[list[float]] = []
+        idx: list[int] = []
+        for e in self._entities():
+            vec = e.get("vec")
+            if not vec:
+                continue
+            i = len(eids)
+            eids.append(str(e.get("id")))
+            if len(vec) == dim:
+                rows.append(vec)
+                idx.append(i)
+        if rows:
+            matrix = np.asarray(rows, dtype=np.float64)
+            norms = np.linalg.norm(matrix, axis=1)
+            row_idx = np.asarray(idx, dtype=np.int64)
+        else:
+            matrix = norms = row_idx = None
+        entry = (eids, matrix, norms, row_idx)
+        self._vec_cache[dim] = entry
+        return entry
 
     # ── 证据回查 ──
     def _evidence(self) -> dict[str, dict]:

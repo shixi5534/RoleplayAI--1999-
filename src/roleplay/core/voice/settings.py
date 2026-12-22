@@ -91,10 +91,6 @@ class Audio8Settings:
     def endpoint(self) -> str:
         return f"{self.base_url.rstrip('/')}/v1/audio/speech"
 
-    def param_map_dict(self) -> dict[str, str]:
-        """元组 → dict（保留元组是为了让整个对象可序列化/可比较）。"""
-        return dict(self.param_map)
-
 
 @dataclass(frozen=True)
 class EdgeSettings:

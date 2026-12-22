@@ -35,8 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..types import RetrievalContext, RetrievalResult, RetrievalTraceEntry
-from .ports import ChannelDescriptor
 from .channels.base import ChannelAdapter
+from .ports import ChannelDescriptor
 
 logger = logging.getLogger(__name__)
 

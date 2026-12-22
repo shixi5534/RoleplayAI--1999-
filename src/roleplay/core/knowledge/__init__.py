@@ -13,18 +13,7 @@
 
 设计目标：纯标准库、可离线运行、重启不丢、与现有 VectorStore/Orchestrator 兼容。
 """
-from .embedder import EmbedderPort, HashingEmbedder, OllamaEmbedder, build_embedder
-from .vector_store import KnowledgeBase
-from .web_search import (
-    BingAdapter,
-    DuckDuckGoAdapter,
-    FallbackWebSearch,
-    TavilyAdapter,
-    WebResult,
-    WebSearchPort,
-    build_web_search,
-)
-from .ingest import ingest_web
+from .character_store import CharacterStore
 from .document_ingest import (
     chunk_markdown,
     ingest_directory,
@@ -34,16 +23,7 @@ from .document_ingest import (
     lore_namespace,
     preprocess_text,
 )
-from .memory_tier import LongTermMemory
-from .character_store import CharacterStore
-from .profile_models import (
-    PROFILE_TYPE_LABELS,
-    ProfileEntry,
-    ProfileType,
-    normalize_key,
-    now_iso,
-)
-from .profile import UserProfile
+from .embedder import EmbedderPort, HashingEmbedder, OllamaEmbedder, build_embedder
 from .extractors import (
     LLMProfileExtractor,
     RuleProfileExtractor,
@@ -59,13 +39,13 @@ from .factory import (
     build_plot_registry,
     build_services,
 )
-from .ports import ChannelDescriptor, KIND_LABELS, CHANNEL_KINDS
-from .registry import ChannelRegistry
-from .graph_store import GraphRegistry, GraphStore
 from .graph_extract import GraphCache, GraphExtractor
-from .graph_search import GraphSearchRegistry, GraphSearcher
 from .graph_ppr import hop_distance, personalized_pagerank
-from .plot_corpus import PlotCorpus, PlotChunk, plot_namespace
+from .graph_search import GraphSearcher, GraphSearchRegistry
+from .graph_store import GraphRegistry, GraphStore
+from .ingest import ingest_web
+from .memory_tier import LongTermMemory
+from .plot_corpus import PlotChunk, PlotCorpus, plot_namespace
 from .plot_graph import (
     PlotGraphRegistry,
     PlotGraphRetriever,
@@ -74,6 +54,26 @@ from .plot_graph import (
     load_alias_table,
     mine_entity_candidates,
     rescue_noise_entity,
+)
+from .ports import CHANNEL_KINDS, KIND_LABELS, ChannelDescriptor
+from .profile import UserProfile
+from .profile_models import (
+    PROFILE_TYPE_LABELS,
+    ProfileEntry,
+    ProfileType,
+    normalize_key,
+    now_iso,
+)
+from .registry import ChannelRegistry
+from .vector_store import KnowledgeBase
+from .web_search import (
+    BingAdapter,
+    DuckDuckGoAdapter,
+    FallbackWebSearch,
+    TavilyAdapter,
+    WebResult,
+    WebSearchPort,
+    build_web_search,
 )
 
 __all__ = [

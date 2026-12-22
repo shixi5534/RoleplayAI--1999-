@@ -38,7 +38,6 @@ from roleplay.core.voice.profiles import VoiceProfileStore, normalize_params
 from roleplay.core.voice.service import VOICE_PLANS, VoiceService
 from roleplay.main import app
 
-
 # ─────────────────────────── 辅助 ───────────────────────────
 
 
@@ -57,7 +56,14 @@ def make_wav(seconds: float = 5.0, sample_rate: int = 16000) -> bytes:
 
 
 def settings_for(tmp_path, **overrides) -> Settings:
-    """基础配置：Audio8 指向一个不存在但格式合法的地址（不实际发请求）。"""
+    """基础配置：Audio8 指向一个不存在但格式合法的地址（不实际发请求）。
+
+    注意 `voice_audio8_command=""` 是**必须显式给**的，不能省：
+    `Settings` 会读 `.env`，而本机 `.env` 为了能一键启动 Audio8 确实配了
+    `ROLEPLAY_VOICE_AUDIO8_COMMAND`（见 2026-12-09 语音无声专项）。
+    不显式清空的话，依赖"未配置命令"前提的用例会全部反过来失败，
+    而且报错信息看起来像产品坏了，实际是测试没做隔离。
+    """
     base = dict(
         tts_backend_enabled=True,
         voice_data_dir=str(tmp_path / "voice"),
@@ -69,6 +75,10 @@ def settings_for(tmp_path, **overrides) -> Settings:
         voice_audio8_queue_timeout=5.0,
         voice_ref_min_sec=1.0,
         voice_ref_max_sec=60.0,
+        # 显式清空：本测试文件的多数用例都建立在"没有配托管命令"这个前提上。
+        voice_audio8_command="",
+        voice_audio8_workdir="",
+        voice_audio8_autostart=False,
     )
     base.update(overrides)
     return Settings(**base)
@@ -428,132 +438,123 @@ class TestVoiceService:
 
 class TestVoiceCenterAPI:
     def test_capabilities_endpoint(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.get("/voice/capabilities")
-                assert resp.status_code == 200
-                body = resp.json()
-                assert "engines" in body and "plans" in body
-                assert body["limits"]["max_text_chars"] > 0
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.get("/voice/capabilities")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert "engines" in body and "plans" in body
+            assert body["limits"]["max_text_chars"] > 0
 
     def test_runtime_put_and_get(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                assert client.get("/voice/runtime").json()["source"] == "env"
-                ok = client.put("/voice/runtime", json={"plan": "edge_light"})
-                assert ok.status_code == 200
-                assert ok.json()["plan"] == "edge_light"
-                assert client.get("/voice/runtime").json()["source"] == "runtime"
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            assert client.get("/voice/runtime").json()["source"] == "env"
+            ok = client.put("/voice/runtime", json={"plan": "edge_light"})
+            assert ok.status_code == 200
+            assert ok.json()["plan"] == "edge_light"
+            assert client.get("/voice/runtime").json()["source"] == "runtime"
 
     def test_runtime_rejects_bad_plan(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.put("/voice/runtime", json={"plan": "nope"})
-                assert resp.status_code == 400
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.put("/voice/runtime", json={"plan": "nope"})
+            assert resp.status_code == 400
 
     def test_profile_crud(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                created = client.post(
-                    "/voice/profiles",
-                    json={"name": "甲", "engine": "audio8", "language": "en"},
-                )
-                assert created.status_code == 200
-                pid = created.json()["id"]
-                assert client.get(f"/voice/profiles/{pid}").json()["name"] == "甲"
-                upd = client.put(f"/voice/profiles/{pid}", json={"name": "乙"})
-                assert upd.json()["name"] == "乙"
-                assert client.delete(f"/voice/profiles/{pid}").json()["deleted"] is True
-                assert client.get(f"/voice/profiles/{pid}").status_code == 404
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            created = client.post(
+                "/voice/profiles",
+                json={"name": "甲", "engine": "audio8", "language": "en"},
+            )
+            assert created.status_code == 200
+            pid = created.json()["id"]
+            assert client.get(f"/voice/profiles/{pid}").json()["name"] == "甲"
+            upd = client.put(f"/voice/profiles/{pid}", json={"name": "乙"})
+            assert upd.json()["name"] == "乙"
+            assert client.delete(f"/voice/profiles/{pid}").json()["deleted"] is True
+            assert client.get(f"/voice/profiles/{pid}").status_code == 404
 
     def test_binding_roundtrip_and_card_mirror(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                pid = client.post(
-                    "/voice/profiles",
-                    json={"name": "甲", "engine": "edge", "language": "zh"},
-                ).json()["id"]
-                put = client.put(
-                    "/voice/characters/wu_ming_zhe/binding",
-                    json={
-                        "profile_id": pid,
-                        "overrides": {"speed": 1.2},
-                        "clip_lang": "en",
-                        "use_clip_first": True,
-                    },
-                )
-                assert put.status_code == 200
-                got = client.get("/voice/characters/wu_ming_zhe/binding").json()
-                assert got["binding"]["profile_id"] == pid
-                assert got["profile"]["name"] == "甲"
-                # 角色卡上的镜像是可重建的；权威是 bindings/*.json
-                card = client.get("/api/characters/wu_ming_zhe").json()["card"]
-                assert card["voice_profile_id"] == pid
-                assert client.delete(
-                    "/voice/characters/wu_ming_zhe/binding"
-                ).json()["deleted"] is True
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            pid = client.post(
+                "/voice/profiles",
+                json={"name": "甲", "engine": "edge", "language": "zh"},
+            ).json()["id"]
+            put = client.put(
+                "/voice/characters/wu_ming_zhe/binding",
+                json={
+                    "profile_id": pid,
+                    "overrides": {"speed": 1.2},
+                    "clip_lang": "en",
+                    "use_clip_first": True,
+                },
+            )
+            assert put.status_code == 200
+            got = client.get("/voice/characters/wu_ming_zhe/binding").json()
+            assert got["binding"]["profile_id"] == pid
+            assert got["profile"]["name"] == "甲"
+            # 角色卡上的镜像是可重建的；权威是 bindings/*.json
+            card = client.get("/api/characters/wu_ming_zhe").json()["card"]
+            assert card["voice_profile_id"] == pid
+            assert client.delete(
+                "/voice/characters/wu_ming_zhe/binding"
+            ).json()["deleted"] is True
 
     def test_binding_missing_profile_400(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.put(
-                    "/voice/characters/wu_ming_zhe/binding",
-                    json={"profile_id": "p_deadbeef"},
-                )
-                assert resp.status_code == 400
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.put(
+                "/voice/characters/wu_ming_zhe/binding",
+                json={"profile_id": "p_deadbeef"},
+            )
+            assert resp.status_code == 400
 
     def test_reference_upload_requires_consent(self, tmp_path):
         """未确认授权的上传必须被服务端拒绝（不能只靠前端勾选框）。"""
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/voice/references",
-                    files={"audio": ("a.wav", make_wav(5), "audio/wav")},
-                    data={
-                        "name": "x",
-                        "language": "en",
-                        "consent_confirmed": "false",
-                    },
-                )
-                assert resp.status_code == 400
-                # 统一错误信封是 {"error": {"code","message","details"}}
-                assert "授权" in resp.json()["error"]["message"]
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.post(
+                "/voice/references",
+                files={"audio": ("a.wav", make_wav(5), "audio/wav")},
+                data={
+                    "name": "x",
+                    "language": "en",
+                    "consent_confirmed": "false",
+                },
+            )
+            assert resp.status_code == 400
+            # 统一错误信封是 {"error": {"code","message","details"}}
+            assert "授权" in resp.json()["error"]["message"]
 
     def test_reference_upload_and_playback(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                data = make_wav(5)
-                up = client.post(
-                    "/voice/references",
-                    files={"audio": ("a.wav", data, "audio/wav")},
-                    data={
-                        "name": "素材",
-                        "language": "en",
-                        "consent_confirmed": "true",
-                    },
-                )
-                assert up.status_code == 200
-                body = up.json()
-                assert body["probe"]["duration_sec"] == pytest.approx(5.0, abs=0.1)
-                rid = body["id"]
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            data = make_wav(5)
+            up = client.post(
+                "/voice/references",
+                files={"audio": ("a.wav", data, "audio/wav")},
+                data={
+                    "name": "素材",
+                    "language": "en",
+                    "consent_confirmed": "true",
+                },
+            )
+            assert up.status_code == 200
+            body = up.json()
+            assert body["probe"]["duration_sec"] == pytest.approx(5.0, abs=0.1)
+            rid = body["id"]
 
-                audio = client.get(f"/voice/references/{rid}/audio")
-                assert audio.status_code == 200
-                assert audio.headers["content-type"] == "audio/wav"
-                assert audio.content == data
+            audio = client.get(f"/voice/references/{rid}/audio")
+            assert audio.status_code == 200
+            assert audio.headers["content-type"] == "audio/wav"
+            assert audio.content == data
 
-                assert client.delete(f"/voice/references/{rid}").json()["deleted"] is True
-                assert client.get(f"/voice/references/{rid}/audio").status_code == 404
+            assert client.delete(f"/voice/references/{rid}").json()["deleted"] is True
+            assert client.get(f"/voice/references/{rid}/audio").status_code == 404
 
     def test_reference_upload_too_small_400(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/voice/references",
-                    files={"audio": ("a.wav", b"x" * 100, "audio/wav")},
-                    data={"name": "x", "language": "en", "consent_confirmed": "true"},
-                )
-                assert resp.status_code == 400
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.post(
+                "/voice/references",
+                files={"audio": ("a.wav", b"x" * 100, "audio/wav")},
+                data={"name": "x", "language": "en", "consent_confirmed": "true"},
+            )
+            assert resp.status_code == 400
 
     def test_preview_returns_503_when_engine_down(self, tmp_path):
         """引擎不可用必须是 503（可重试），不是 500，也不是空 200。"""
@@ -561,14 +562,13 @@ class TestVoiceCenterAPI:
             settings_for(
                 tmp_path, voice_audio8_base_url="", voice_fallback_edge=False
             )
-        ):
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/voice/preview",
-                    json={"text": "hello", "engine": "audio8"},
-                )
-                assert resp.status_code == 503
-                assert resp.json()["retryable"] is True
+        ), TestClient(app) as client:
+            resp = client.post(
+                "/voice/preview",
+                json={"text": "hello", "engine": "audio8"},
+            )
+            assert resp.status_code == 503
+            assert resp.json()["retryable"] is True
 
     def test_preview_returns_429_when_queue_full(self, tmp_path):
         """⚠️ 队列满必须是 **429**，不是 503。
@@ -581,32 +581,31 @@ class TestVoiceCenterAPI:
         构造方式：把队列深度设为 0（= 不排队），再直接把唯一槽位标成"占用中"，
         下一个请求必然撞背压。不用真合成是为了让用例稳定、不耗显存、不依赖网络。
         """
-        with _SettingsScope(settings_for(tmp_path, voice_queue_max_depth=0)):
-            with TestClient(app) as client:
-                # 先打一次 capabilities 触发依赖解析，确保 app.state.voice_service 已装配
-                client.get("/voice/capabilities")
-                svc = client.app.state.voice_service
-                q = svc.queue
-                assert q.max_depth == 0, "voice_queue_max_depth=0 必须真的传到队列"
+        with _SettingsScope(settings_for(tmp_path, voice_queue_max_depth=0)), TestClient(app) as client:
+            # 先打一次 capabilities 触发依赖解析，确保 app.state.voice_service 已装配
+            client.get("/voice/capabilities")
+            svc = client.app.state.voice_service
+            q = svc.queue
+            assert q.max_depth == 0, "voice_queue_max_depth=0 必须真的传到队列"
 
-                # 占住唯一槽位：inflight=1 且 depth>=0 时 _full() 为真
-                q._inflight = q.slots
-                try:
-                    resp = client.post(
-                        "/voice/preview", json={"text": "hello", "engine": "audio8"}
-                    )
-                finally:
-                    q._inflight = 0
-                assert resp.status_code == 429, (
-                    f"队列满应回 429，实际 {resp.status_code}；"
-                    "说明 http_status_hint 没被 API 层读取"
+            # 占住唯一槽位：inflight=1 且 depth>=0 时 _full() 为真
+            q._inflight = q.slots
+            try:
+                resp = client.post(
+                    "/voice/preview", json={"text": "hello", "engine": "audio8"}
                 )
-                body = resp.json()
-                assert body["retryable"] is True
-                # 类别单独给出：前端据它选"排队中，请稍候"而不是"服务异常"
-                assert body["reason"] == "queue_full"
-                # 429 必须带 Retry-After，否则客户端只能盲目立刻重试
-                assert resp.headers.get("retry-after") == "5"
+            finally:
+                q._inflight = 0
+            assert resp.status_code == 429, (
+                f"队列满应回 429，实际 {resp.status_code}；"
+                "说明 http_status_hint 没被 API 层读取"
+            )
+            body = resp.json()
+            assert body["retryable"] is True
+            # 类别单独给出：前端据它选"排队中，请稍候"而不是"服务异常"
+            assert body["reason"] == "queue_full"
+            # 429 必须带 Retry-After，否则客户端只能盲目立刻重试
+            assert resp.headers.get("retry-after") == "5"
 
     def test_error_mapping_ignores_hint_for_plain_errors(self, tmp_path):
         """反向：普通引擎错误不受 hint 逻辑影响，仍是 503 / 400 二分。
@@ -796,50 +795,45 @@ class TestVoiceCenterAPI:
 
     def test_routes_endpoint_visible_via_http(self, tmp_path):
         """验收口径：起服务后 GET /voice/capabilities 能看到 routes 与 queue。"""
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                body = client.get("/voice/capabilities").json()
-                assert "routes" in body and "queue" in body
-                assert "route" in body and "last_stats" in body
-                assert body["queue"]["max_depth"] >= 0
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            body = client.get("/voice/capabilities").json()
+            assert "routes" in body and "queue" in body
+            assert "route" in body and "last_stats" in body
+            assert body["queue"]["max_depth"] >= 0
 
     def test_synthesize_text_too_long_400(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/voice/synthesize", json={"text": "x" * 6000}
-                )
-                # Pydantic 先拦（max_length=5000）
-                assert resp.status_code == 422
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.post(
+                "/voice/synthesize", json={"text": "x" * 6000}
+            )
+            # Pydantic 先拦（max_length=5000）
+            assert resp.status_code == 422
 
     def test_stop_endpoint(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                body = client.post("/voice/stop").json()
-                assert body["ok"] is True
-                assert body["epoch"] >= 1
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            body = client.post("/voice/stop").json()
+            assert body["ok"] is True
+            assert body["epoch"] >= 1
 
     def test_clips_endpoints(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                libs = client.get("/voice/clips").json()["libraries"]
-                assert isinstance(libs, list)
-                if not libs:
-                    pytest.skip("仓库未包含原声库")
-                name = libs[0]["character"]
-                detail = client.get(f"/voice/clips/{name}?lang=en").json()
-                assert detail["character"] == name
-                assert detail["returned"] <= detail["total"]
-                if detail["clips"]:
-                    clip = detail["clips"][0]
-                    assert clip["lang"] == "en"
-                    assert clip["url"].startswith("/assets/voice/")
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            libs = client.get("/voice/clips").json()["libraries"]
+            assert isinstance(libs, list)
+            if not libs:
+                pytest.skip("仓库未包含原声库")
+            name = libs[0]["character"]
+            detail = client.get(f"/voice/clips/{name}?lang=en").json()
+            assert detail["character"] == name
+            assert detail["returned"] <= detail["total"]
+            if detail["clips"]:
+                clip = detail["clips"][0]
+                assert clip["lang"] == "en"
+                assert clip["url"].startswith("/assets/voice/")
 
     def test_clips_traversal_404(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.get("/voice/clips/..%2F..%2Fetc")
-                assert resp.status_code in (404, 400)
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.get("/voice/clips/..%2F..%2Fetc")
+            assert resp.status_code in (404, 400)
 
     def test_clips_unknown_language_is_400_not_404(self, tmp_path):
         """请求一个原声库里没有的语言是参数错（400），不是"这个角色没素材"（404）。
@@ -847,45 +841,40 @@ class TestVoiceCenterAPI:
         两个混成一个码，前端就没法给出正确的下一步提示
         （"换个语言"还是"去别的角色看看"）。
         """
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                libs = client.get("/voice/clips").json()["libraries"]
-                if not libs:
-                    pytest.skip("仓库未包含原声库")
-                name = libs[0]["character"]
-                resp = client.get(f"/voice/clips/{name}?lang=fr")
-                assert resp.status_code == 400
-                assert "没有" in resp.json()["error"]["message"]
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            libs = client.get("/voice/clips").json()["libraries"]
+            if not libs:
+                pytest.skip("仓库未包含原声库")
+            name = libs[0]["character"]
+            resp = client.get(f"/voice/clips/{name}?lang=fr")
+            assert resp.status_code == 400
+            assert "没有" in resp.json()["error"]["message"]
 
     def test_audio8_status_reports_unconfigured(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path, voice_audio8_base_url="")):
-            with TestClient(app) as client:
-                body = client.get("/voice/engines/audio8/status").json()
-                assert body["probe"]["online"] is False
-                assert body["process"]["configured"] is False
-                assert "cache" in body and "runtime" in body
+        with _SettingsScope(settings_for(tmp_path, voice_audio8_base_url="")), TestClient(app) as client:
+            body = client.get("/voice/engines/audio8/status").json()
+            assert body["probe"]["online"] is False
+            assert body["process"]["configured"] is False
+            assert "cache" in body and "runtime" in body
 
     def test_audio8_start_refuses_without_command(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.post("/voice/engines/audio8/start")
-                assert resp.status_code == 400
-                assert "命令" in resp.json()["detail"]
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.post("/voice/engines/audio8/start")
+            assert resp.status_code == 400
+            assert "命令" in resp.json()["detail"]
 
     def test_cache_endpoints(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                assert client.get("/voice/cache").json()["entries"] == 0
-                assert client.delete("/voice/cache").json()["deleted"] == 0
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            assert client.get("/voice/cache").json()["entries"] == 0
+            assert client.delete("/voice/cache").json()["deleted"] == 0
 
     def test_params_normalize_endpoint(self, tmp_path):
-        with _SettingsScope(settings_for(tmp_path)):
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/voice/params/normalize",
-                    json={"speed": 9, "volume": -1, "junk": 3},
-                )
-                assert resp.json()["params"] == {"speed": 2.0, "volume": 0.0}
+        with _SettingsScope(settings_for(tmp_path)), TestClient(app) as client:
+            resp = client.post(
+                "/voice/params/normalize",
+                json={"speed": 9, "volume": -1, "junk": 3},
+            )
+            assert resp.json()["params"] == {"speed": 2.0, "volume": 0.0}
 
 
 # ─────────────────────────── 5. 引擎配置解析 ───────────────────────────

@@ -6,7 +6,6 @@
 - POST /api/llm/test     连通性测试：ollama 空 key 兜底；云端无效 key 返回 ok=false
 - ChatRequest.llm        LLMOverride 字段校验（provider 枚举 / 长度边界）
 """
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -113,6 +112,46 @@ class TestLLMTest:
         data = resp.json()
         assert data["ok"] is False
         assert data["detail"]  # 有失败原因
+
+    def test_test_reuses_saved_server_key_for_same_endpoint(self, client, monkeypatch):
+        """默认模型的「测试连接」不能要求用户重新输入只存在服务端的密钥。"""
+        from roleplay.api import deps
+        from roleplay.config import Settings
+
+        configured = Settings(
+            llm_provider="openai",
+            llm_model="test-model",
+            llm_base_url="https://api.openai.com/v1",
+            llm_api_key="sk-server-only-secret",
+        )
+        monkeypatch.setattr(deps, "get_settings", lambda: configured)
+        captured: dict = {}
+
+        class CapturingProvider:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            async def generate(self, **kwargs):
+                return "ok"
+
+            async def aclose(self):
+                pass
+
+        import roleplay.core.llm.openai_like as openai_like
+
+        monkeypatch.setattr(openai_like, "OpenAILikeProvider", CapturingProvider)
+        resp = client.post(
+            "/api/llm/test",
+            json={
+                "provider": "openai",
+                "model": "test-model",
+                "base_url": "https://api.openai.com/v1",
+                "api_key": "",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+        assert captured.get("api_key"), "应与服务端当前端点同源复用已保存的密钥"
 
 
 class TestChatRequestLLMOverride:

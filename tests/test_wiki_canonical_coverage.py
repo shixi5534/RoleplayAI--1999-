@@ -20,7 +20,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-from verify_wiki_canonical import (  # noqa: E402
+from verify_wiki_canonical import (
     CANON_RELATIONS,
     LORE_PATH,
     PLOT_PATH,

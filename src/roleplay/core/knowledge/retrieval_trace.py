@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """检索链路结构化埋点（Spec 的 M-11 / F8a）。
 
 为什么必须有这一层
@@ -225,9 +224,7 @@ class RetrievalTrace:
             rec.weight = float(weight)
         if detail:
             rec.detail.update(detail)
-        if hit_count is not None:
-            rec.finish(skip_reason)
-        elif skip_reason is not None:
+        if hit_count is not None or skip_reason is not None:
             rec.finish(skip_reason)
         return rec
 

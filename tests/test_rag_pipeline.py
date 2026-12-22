@@ -26,8 +26,8 @@ from roleplay.core.persona_prompt import (
     build_roleplay_prompt,
     resolve_knowledge_namespaces,
 )
-from roleplay.models.character import CharacterCard
 from roleplay.core.rag.base import RetrievedChunk
+from roleplay.models.character import CharacterCard
 
 
 def _write_minimal_pdf(path: Path, text: str) -> None:

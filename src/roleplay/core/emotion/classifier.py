@@ -306,7 +306,7 @@ class LocalClassifierDetector:
         scores: dict[str, float] = {}
         for cls, kws in _KEYWORD_NGRAM_CACHE.items():
             total = 0.0
-            for kw, coef, kuni, kbg in kws:
+            for _kw, coef, kuni, kbg in kws:
                 if kuni.issubset(uni) and kbg.issubset(bg):
                     total += coef
             if total > 0:

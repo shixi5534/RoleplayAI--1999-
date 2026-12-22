@@ -3,9 +3,9 @@
 仅描述 API 边界上的数据结构，不含业务逻辑。遵循分层原则：
 API 层负责与这些模型互转，业务层不直接耦合 HTTP 框架。
 """
+import re
 from typing import Literal
 
-import re
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import get_settings

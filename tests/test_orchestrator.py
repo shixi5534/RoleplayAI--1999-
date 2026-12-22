@@ -3,8 +3,6 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.emotion.mapping import Live2DEmotionMapper
 from roleplay.core.knowledge.embedder import HashingEmbedder
@@ -102,7 +100,6 @@ def _profile_orchestrator(tmp_path, *, extract_every=2, top_k=3, enable=True):
 
 async def test_prepare_injects_profile_context():
     """_prepare 返回的 system prompt 含「【用户资料】」块，且 ≤ top_k 条。"""
-    import tempfile
 
     with tempfile.TemporaryDirectory() as td:
         orch, up = _profile_orchestrator(td, top_k=3)
@@ -127,7 +124,6 @@ async def test_prepare_injects_profile_context():
 
 async def test_prepare_no_profile_block_when_empty():
     """画像为空时 system prompt 不含「【用户资料】」块。"""
-    import tempfile
 
     with tempfile.TemporaryDirectory() as td:
         orch, _ = _profile_orchestrator(td)
@@ -139,7 +135,6 @@ async def test_prepare_no_profile_block_when_empty():
 
 async def test_prepare_injects_reminder():
     """important_date ±3 天内 → 提醒行置顶注入。"""
-    import tempfile
     from datetime import date, timedelta
 
     with tempfile.TemporaryDirectory() as td:
@@ -157,32 +152,75 @@ async def test_prepare_injects_reminder():
 
 
 async def test_persist_extracts_every_n_rounds():
-    """聊满 profile_extract_every 轮后，画像命名空间有新增条目。"""
-    import tempfile
+    """聊满 profile_extract_every 轮后，画像命名空间有新增条目。
+
+    审查 P2-4 后抽取改为后台任务（不再阻塞回复），故断言前需
+    `await orch.drain_memory_work()` 等抽取落地。
+    """
 
     with tempfile.TemporaryDirectory() as td:
         orch, up = _profile_orchestrator(td, extract_every=2)
         # 第 1 轮：不提取
         await orch.run(ChatRequest(session_id="s1", message="我喜欢咖啡"))
+        await orch.drain_memory_work()
         assert up.count() == 0
         # 第 2 轮：提取
         await orch.run(ChatRequest(session_id="s1", message="我习惯早起"))
+        await orch.drain_memory_work()
         assert up.count() >= 1
         types = {e.type for e in up.list_entries()}
         assert "preference" in types or "habit" in types
 
 
+async def test_persist_does_not_block_reply():
+    """审查 P2-4 的核心回归：抽取慢不能拖住回复。
+
+    这里把画像提取替换成「永不完成」的协程：若 `run()` 仍在等抽取，
+    本测试会挂死；改为后台后 `run()` 应立即返回。
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        orch, up = _profile_orchestrator(td, extract_every=1)
+
+        async def _never(turns):
+            await asyncio.sleep(3600)
+            return []
+
+        # 让第 1 轮就命中抽取点，且抽取永不返回
+        orch._enable_profile = True
+        import roleplay.core.orchestrator as orch_mod
+
+        orig = orch_mod.extract_profile_entries
+
+        async def _hang(*a, **kw):
+            await asyncio.sleep(3600)
+            return []
+
+        orch_mod.extract_profile_entries = _hang
+        try:
+            result = await asyncio.wait_for(
+                orch.run(ChatRequest(session_id="s_block", message="我喜欢咖啡")),
+                timeout=5.0,
+            )
+            assert result.response.reply  # 回复已在超时内产出
+        finally:
+            orch_mod.extract_profile_entries = orig
+            await orch.drain_memory_work()
+
+
 async def test_persist_cursor_not_re_extract():
     """游标推进：同轮次不会重复提取（clear 后才重新计数）。"""
-    import tempfile
 
     with tempfile.TemporaryDirectory() as td:
         orch, up = _profile_orchestrator(td, extract_every=2)
         await orch.run(ChatRequest(session_id="s2", message="我喜欢咖啡"))
         await orch.run(ChatRequest(session_id="s2", message="我习惯早起"))
+        await orch.drain_memory_work()
         n_after_2 = up.count()
         # 第 3 轮：不是提取点，不新增
         await orch.run(ChatRequest(session_id="s2", message="随便聊聊"))
+        await orch.drain_memory_work()
         assert up.count() == n_after_2
         # clear 后游标重置
         orch.clear_session("s2")
@@ -191,11 +229,11 @@ async def test_persist_cursor_not_re_extract():
 
 
 async def test_profile_disabled_no_extract():
-    import tempfile
 
     with tempfile.TemporaryDirectory() as td:
         orch, up = _profile_orchestrator(td, extract_every=1, enable=False)
         await orch.run(ChatRequest(session_id="s3", message="我喜欢咖啡"))
+        await orch.drain_memory_work()
         assert up.count() == 0
 
 

@@ -109,7 +109,7 @@ async def launch_desktop_pet(request: Request) -> dict:
 
     try:
         pid = _launch_desktop()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("拉起桌面宠物失败: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

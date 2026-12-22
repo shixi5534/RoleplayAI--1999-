@@ -21,13 +21,13 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Protocol, runtime_checkable
 
 __all__ = [
-    "RetrievedChunk",
-    "RetrievalTraceEntry",
+    "RetrievalContext",
     "RetrievalResult",
+    "RetrievalTraceEntry",
+    "RetrievedChunk",
+    "RetrieverPort",
     "VectorStore",
     "VectorStorePort",
-    "RetrieverPort",
-    "RetrievalContext",
 ]
 
 

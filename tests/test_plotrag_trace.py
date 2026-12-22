@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M-11 检索链路埋点（P0-5 / F8a）的回归测试。
 
 被锁住的行为（每条都对应架构 §7.6 的硬约束）
@@ -14,7 +13,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 

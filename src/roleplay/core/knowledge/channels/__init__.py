@@ -36,15 +36,15 @@ BUILTIN_CHANNELS = (
 )
 
 __all__ = [
+    "BUILTIN_CHANNELS",
+    "DEFAULT_CHANNEL_TIMEOUT",
+    "WEB_NAMESPACE",
     "ChannelAdapter",
     "ChannelOutcome",
-    "DEFAULT_CHANNEL_TIMEOUT",
-    "pick",
+    "CompendiumChannel",
+    "LoreGraphChannel",
     "LoreVectorChannel",
     "PlotGraphChannel",
-    "LoreGraphChannel",
-    "CompendiumChannel",
     "WebChannel",
-    "WEB_NAMESPACE",
-    "BUILTIN_CHANNELS",
+    "pick",
 ]

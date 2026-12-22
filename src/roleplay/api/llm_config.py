@@ -22,7 +22,7 @@
 import logging
 import re
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -30,7 +30,6 @@ from pydantic import BaseModel, Field
 from ..config import Settings, get_settings, is_local_llm_endpoint
 from ..core.llm.mock import MockLLMProvider
 from ..errors.handlers import _safe_details
-from ..models.chat import LLMOverride
 from .deps import get_settings_dep
 from .ratelimit import rate_limit
 
@@ -274,7 +273,7 @@ async def llm_test(
     - api_key 仅本次请求使用；后端不落盘、不进日志。
     - Ollama 空 key 自动兜底 "ollama"（与 build_llm 一致）。
     """
-    from ..core.llm.openai_like import OpenAILikeProvider, _DEFAULT_BASE_URLS
+    from ..core.llm.openai_like import _DEFAULT_BASE_URLS, OpenAILikeProvider
 
     provider = req.provider
     model = req.model.strip()
@@ -282,6 +281,18 @@ async def llm_test(
     api_key = req.api_key.strip()
     if provider == "ollama" and not api_key:
         api_key = "ollama"
+    # 与服务端当前配置完全同一端点时，测试沿用服务端已保存的密钥：
+    # 前端按脱敏契约拿不到 key，而「测试当前默认模型」必须开箱可用。
+    # 只要端点或 provider 不同就绝不回退，避免把已保存密钥发给用户新填的地址。
+    configured_base = (
+        settings.llm_base_url or _DEFAULT_BASE_URLS.get(settings.llm_provider, "")
+    ).rstrip("/")
+    if (
+        not api_key
+        and provider == settings.llm_provider
+        and base_url.rstrip("/") == configured_base
+    ):
+        api_key = settings.llm_api_key
 
     # SSRF 防护（与 /switch 共用）
     _validate_base_url(provider, base_url, api_key)
@@ -406,10 +417,9 @@ async def llm_switch(
       服务无需重启，QQ 渠道（走全局实例）同步生效。
     - 失败不破坏现状：写 .env 失败时返回错误，缓存不动。
     """
-    import os
 
-    from ..core.llm.factory import _GLOBAL_LLM_CACHE, build_llm
-    from ..core.llm.openai_like import OpenAILikeProvider, _DEFAULT_BASE_URLS
+    from ..core.llm.factory import _GLOBAL_LLM_CACHE
+    from ..core.llm.openai_like import _DEFAULT_BASE_URLS, OpenAILikeProvider
 
     provider = req.provider
     model = req.model.strip()

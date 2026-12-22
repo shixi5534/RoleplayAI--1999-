@@ -25,11 +25,10 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 
 from ..core.knowledge import KnowledgeBase
 
@@ -406,7 +405,7 @@ async def graph_entity(
 
     try:
         payload = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=500, detail=f"图谱邻域查询失败：{exc}") from exc
     if payload is None:
         raise HTTPException(
@@ -446,7 +445,7 @@ async def plot_graph_search(
 
     try:
         chunks = await asyncio.to_thread(_run)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise HTTPException(status_code=500, detail=f"剧情图谱检索失败：{exc}") from exc
     if chunks is None:
         raise HTTPException(
@@ -620,7 +619,13 @@ async def upload_document(
             ingest_file,
             kb, tmp_path, namespace=namespace,
             chunk_size=settings.chunk_size,
-            extra_meta={"doc_id": doc_id, "uploaded_at": time.time()},
+            # 上传文件名先落到随机临时文件；显式写回用户看到的标题，避免
+            # 文档列表把每个上传都显示成 kb_upload_xxxxxx 这样的临时名。
+            extra_meta={
+                "doc_id": doc_id,
+                "uploaded_at": time.time(),
+                "title": Path(filename).stem,
+            },
         )
         return {
             "doc_id": doc_id,

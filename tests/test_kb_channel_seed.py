@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from roleplay.core.knowledge.registry import ChannelRegistry
 
 

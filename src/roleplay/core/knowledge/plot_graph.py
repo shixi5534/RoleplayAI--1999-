@@ -300,23 +300,96 @@ def _is_name_variant(name: str, anchors: set[str]) -> bool:
       （实测这一条会让「牙仙」的可信名从 8 个膨胀到 19 个，且包含无关人名）；
     - **短名编辑距离收紧到 1**：两字中文名两两距离恒 ≤2（玩偶↔牙仙），
       放 2 会让任意两个两字名互相"相近"。
+
+    第三条护栏（2026-12-08，性质测试找到的反例）：**「同一前缀 + 不同尾段」不是变体**。
+    ``重塑·信徒`` 与 ``重塑·门徒`` 只差一个字（编辑距离恰好 1，正好卡在短名阈值内），
+    于是被判为"同一实体的书写变体"。但语义上它们是「同一组织的**两个不同成员**」。
+    同理 ``约翰·提托`` 与 ``约翰·列侬``（真实图里实测存在，前者把后者收进可信
+    别名集，等于把两个不同的历史人物焊成一个）。
+
+    判据（**段级**而非字符级，这是关键）：先把名字按全名分隔符切成段
+    （``重塑·信徒`` → ``[重塑, 信徒]``）：
+    - 段数相同且 ≥ 2，且**恰好一个位置不同**，且那两个不同的段**互不包含**
+      ⇒ 这是「同一前缀下的两个不同成员/同姓的两个不同人」，**直接判否**
+      （跳过编辑距离与共享词元两条判据）；
+    - 若不同的段是包含关系（``门徒`` vs ``门徒Ⅰ``）⇒ 是同成员的编号变体，继续判变体；
+    - 段数不同（``伊索尔德`` vs ``伊索尔德·冯·迪塔斯多夫``）⇒ 真正的全名/简称，
+      不受此限。
+
+    为什么必须段级：字符级编辑距离无法区分「拼写错误」与「换了一个词」。
+    ``Baccarola``↔``Barcarola`` 差 1 字是**同一个词的笔误**（单段）；
+    ``信徒``↔``门徒`` 差 1 字是**两个不同的词**（各占一段）。段结构提供了
+    字符层面不存在的语义边界。
     """
     if not name:
         return False
     name_toks = _name_tokens(name)
     if not name_toks:
         return False
+    segs_name = _name_segments(name)
     for a in anchors:
         if not a or a == name:
             continue
         if name in a or a in name:
             return True
+        if _differs_only_in_distinct_segments(segs_name, _name_segments(a)):
+            continue  # 形态上是「两个不同成员」，不是同一实体的变体
         limit = 2 if max(len(name), len(a)) >= 6 else 1
         if abs(len(name) - len(a)) <= limit and _levenshtein_le(name, a, limit):
             return True
         if name_toks & _name_tokens(a):
             return True
     return False
+
+
+#: 全名分隔符：与 `compendium_rag.graph_store.RE_FULLNAME_SEP` 同口径的本地副本。
+#: 不 import 那个常量是刻意的——`plot_graph` 属于剧情层，compendium 属于正典层，
+#: 两者有「不互相 import」的独立性契约。
+_NAME_SEG_SEP = "·・-—–_/ 　"
+
+
+def _name_segments(name: str) -> list[str]:
+    """按全名分隔符切段并去掉空段（用于判定"差异落在哪一段"）。"""
+    out: list[str] = []
+    buf: list[str] = []
+    for ch in name:
+        if ch in _NAME_SEG_SEP:
+            if buf:
+                out.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        out.append("".join(buf))
+    return out
+
+
+def _differs_only_in_distinct_segments(segs_a: list[str], segs_b: list[str]) -> bool:
+    """两个名字是否"段数相同、只有一段不同、且那两段互不包含"。
+
+    True ⇒ 它们是**同一前缀下的两个不同成员**（或同姓的两个不同人），
+    不该判为变体。判定必须保守：任何无法确定的形状一律返回 False
+    （= 维持原有的"算变体"行为），避免为修一类误判而误杀真正的变体。
+
+    反例与正例（均实测）::
+
+        [重塑, 信徒]  vs [重塑, 门徒]        → True  （不同成员，判否）
+        [重塑, 仆人]  vs [重塑, 仆从]        → True  （不同成员，判否）
+        [约翰, 提托]  vs [约翰, 列侬]        → True  （不同人，判否）
+        [重塑, 门徒]  vs [重塑, 门徒Ⅰ]      → False （编号变体，继续判变体）
+        [伊索尔德]    vs [伊索尔德, 冯, 迪塔斯多夫] → False（全名/简称，段数不同）
+        [Baccarola]   vs [Barcarola]        → False （单段笔误，不适用）
+    """
+    if len(segs_a) < 2 or len(segs_a) != len(segs_b):
+        return False
+    diffs = [(x, y) for x, y in zip(segs_a, segs_b) if x != y]
+    if len(diffs) != 1:
+        return False
+    x, y = diffs[0]
+    if not x or not y:
+        return False
+    # 不同的那两段若互为前缀/子串，属于同成员的编号或截断变体，仍算变体
+    return not (x in y or y in x)
 
 
 def is_noise_entity(name: str) -> bool:

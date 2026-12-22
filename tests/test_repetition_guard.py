@@ -3,7 +3,6 @@ import tempfile
 from pathlib import Path
 
 from roleplay.core.emotion.detector import KeywordEmotionDetector
-from roleplay.core.llm.mock import MockLLMProvider
 from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.persona_prompt import build_roleplay_prompt
 from roleplay.core.rag.memory import InMemoryVectorStore
@@ -16,7 +15,6 @@ from roleplay.core.repetition_guard import (
 )
 from roleplay.core.session_memory import SessionMemory
 from roleplay.models.chat import ChatRequest
-
 
 # ─────────────────────────── 单元：短语提取 ───────────────────────────
 

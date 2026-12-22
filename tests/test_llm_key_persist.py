@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from roleplay.api.llm_config import _persist_llm_env
 from roleplay.config import get_settings
-from roleplay.core.llm.factory import _GLOBAL_LLM_CACHE, reset_global_llm
+from roleplay.core.llm.factory import reset_global_llm
 from roleplay.main import app
 
 FAKE_KEY = "test-key-not-a-real-credential"

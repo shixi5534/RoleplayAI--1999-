@@ -7,7 +7,7 @@ STT / Edge-TTS / Audio8 TTS / 声音中心 / QQ 语音回复。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, ClassVar
+from typing import ClassVar, Literal
 
 from .base import SettingsView, setting_field
 
@@ -35,8 +35,25 @@ qq_voice_* 归本域而非 ChannelSettings：它们描述「何时出声、用�
     stt_backend_enabled: bool = False
     whisper_model: str = "base"  # faster-whisper 模型大小: tiny/base/small/medium/large-v3
     whisper_model_path: str = ""  # 本地模型目录路径（为空则用 faster-whisper 内置下载）
+    # STT 识别语言（对应 faster-whisper 的 language 参数）。
+    # "" = 自动检测（**默认，推荐**）；"en"/"zh"/"ja"… = 强制该语言。
+    #
+    # 为什么必须可配、且默认自动（2026-12-09 实测缺陷）：此前 stt.py 里
+    # language="zh" 是**写死**的，与 voice_language="en" 的默认配置互相矛盾。
+    # 实测喂英文音频（edge-tts 合成，en-US-AriaNeural）返回：
+    #   "转写语音识别，译试证。这是一个运输的诗词。这些人都不认识"
+    # 改成自动检测后逐字正确（language_probability=0.996）：
+    #   "The quick brown fox jumps over the lazy dog. This is a speech recognition test."
+    # 根因是 zh 强制 + 中文 initial_prompt 一起把英文音频"翻译"成了近音中文。
+    # 默认自动检测，从根上消除"配置语种与实际音频语种不一致"这类矛盾。
+    whisper_language: str = ""
+    # STT 领域热词引导（initial_prompt）。**必须与识别语种同语种**，
+    # 否则小模型会把跨语种 prompt 当成"要输出该语言"的强指令（见上）。
+    # 默认空 = 不引导（跨语种场景最安全）；确认只用单语种时再填以提升专名识别。
+    whisper_initial_prompt: str = ""
     tts_backend_enabled: bool = False
-    edge_tts_default_voice: str = "zh-CN-XiaoxiaoNeural"
+    # Edge-TTS 兜底音色，必须与 voice_language 默认值同语种（详见 docs/voice-desktop/）
+    edge_tts_default_voice: str = "en-US-AriaNeural"
     tts_default_format: str = setting_field("mp3", deprecated='零读者：src 与 scripts 均无读者：格式实际由 voice_audio8_response_format 决定')
     # 语音后端调用超时（秒）
     voice_request_timeout: float = setting_field(30.0, gt=0.0, deprecated='零读者：src 无读者（仅 tests/test_config.py 借它验证越界拒绝），实际超时用 voice_audio8_timeout')

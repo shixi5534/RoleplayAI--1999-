@@ -21,7 +21,7 @@ import json
 import pytest
 
 from roleplay.core.knowledge.channels.base import ChannelAdapter, ChannelOutcome
-from roleplay.core.knowledge.ports import ChannelDescriptor, CHANNEL_KINDS, KIND_LABELS
+from roleplay.core.knowledge.ports import CHANNEL_KINDS, KIND_LABELS, ChannelDescriptor
 from roleplay.core.knowledge.registry import ChannelRegistry
 from roleplay.core.types import (
     RetrievalContext,
@@ -29,7 +29,6 @@ from roleplay.core.types import (
     RetrievedChunk,
     RetrieverPort,
 )
-
 
 # ══════════════════════ 测试替身 ══════════════════════
 

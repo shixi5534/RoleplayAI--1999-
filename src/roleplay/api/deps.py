@@ -18,7 +18,6 @@ from ..core.knowledge import (
     CharacterStore,
     KnowledgeBase,
     KnowledgeServices,
-    build_knowledge_base,
     build_services,
 )
 from ..core.knowledge.memory_tier import LongTermMemory
@@ -58,6 +57,11 @@ def build_orchestrator(
     )
     return ChatOrchestrator(
         llm=build_llm(s),
+        # 审查 P1-2：同时注入「取用函数」，让 /api/llm/switch 的热重载到达
+        # QQ 渠道与不带 override 的 /chat（它们都走全局实例）。
+        # build_llm 内部有按 provider 的单例缓存，每轮调用零成本；
+        # switch 会清该缓存，于是下一轮自然拿到新配置构建的实例。
+        llm_factory=lambda: build_llm(get_settings()),
         emotion=build_emotion_detector(enabled=s.enable_emotion, settings=s),
         rag=build_vector_store(s),
         knowledge_base=services.knowledge_base,

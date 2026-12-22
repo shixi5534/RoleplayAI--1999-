@@ -8,13 +8,12 @@
 import pytest
 
 from roleplay.core.character_normalizer import (
-    normalize_character_text,
     normalize_card_texts,
+    normalize_character_text,
     normalize_single_line,
 )
 from roleplay.core.knowledge.character_store import CharacterStore, _slug
 from roleplay.models.character import CharacterCard, CharacterUpsert
-
 
 # ---------------------------------------------------------------------------
 # 1) 纯函数层

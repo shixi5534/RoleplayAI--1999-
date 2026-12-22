@@ -13,8 +13,8 @@ import httpx
 
 from ...config import Settings
 from .security_utils import assert_public_url
-from .web_search import WebResult, WebSearchPort
 from .vector_store import KnowledgeBase
+from .web_search import WebResult, WebSearchPort
 
 logger = logging.getLogger(__name__)
 

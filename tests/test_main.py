@@ -25,13 +25,21 @@ def test_v2_static_mount_serves_dist_and_preserves_legacy_routes(tmp_path, monke
     app = _create_app(tmp_path, monkeypatch, with_v2_dist=True)
     client = TestClient(app)  # 不使用上下文，避免启动 lifespan 和业务依赖
     try:
+        # 降级计数是进程级全局状态，别的用例可能已经累加过 → 先复位再断言初始态
+        from roleplay.core import degrade
+
+        degrade.reset()
         response = client.get("/v2/")
         assert response.status_code == 200
         assert response.text == "v2 index"
 
         assert client.get("/").text == "legacy index"
         assert client.get("/pet.html").text == "legacy pet"
-        assert client.get("/health").json() == {"status": "ok"}
+        # /health 现在额外暴露降级计数（审查 P2-5）
+        health = client.get("/health").json()
+        assert health["status"] == "ok"
+        assert health["degraded"] == {}
+        assert health["degraded_total"] == 0
 
         # 业务路由与桌宠桥接仍注册在根静态挂载之前。
         paths = client.get("/openapi.json").json()["paths"]

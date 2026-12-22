@@ -13,7 +13,6 @@ import re
 
 import httpx
 
-from ...config import get_settings
 from ...errors import ProviderError
 from .base import LLMPort
 

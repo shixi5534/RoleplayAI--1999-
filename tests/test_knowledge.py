@@ -2,10 +2,9 @@
 
 覆盖需求 1–5 的关键路径：持久化检索、角色 CRUD、长期记忆衰减、联网优雅降级。
 """
-import json
-import time
-
 import asyncio
+import json
+
 import pytest
 
 from roleplay.core.knowledge import (
@@ -302,7 +301,6 @@ def test_build_embedder_fallback():
 
 def test_session_memory_atomic_write_no_tmp_leak(tmp_path):
     # 原子写：append 后不应残留临时文件，且落盘 JSON 可解析、包含写入的轮次
-    import os
 
     from roleplay.core.session_memory import SessionMemory
 

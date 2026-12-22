@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, ClassVar
+from typing import ClassVar, Literal
 
 from .base import SettingsView, setting_field
 

@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable
 
 from .engine import SynthResult
-from .queue import QueueFullError, SynthJob, SynthesisCancelled, SynthesisQueue
+from .queue import QueueFullError, SynthesisCancelled, SynthesisQueue, SynthJob
 
 logger = logging.getLogger(__name__)
 

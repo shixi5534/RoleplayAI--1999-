@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """两份 ``relation_vocab`` 的等价性安全网（合并前先补，合并后防漂移）。
 
 背景
@@ -274,7 +273,7 @@ def test_relation_rules_prompt_embeds_the_vocab():
 def test_canonical_set_matches_canonical_relations():
     """``CANONICAL_SET`` 与 ``CANONICAL_RELATIONS`` 必须是同一集合的两种表示。"""
     for module in (kls_vocab, crag_vocab):
-        assert module.CANONICAL_SET == frozenset(module.CANONICAL_RELATIONS)
+        assert frozenset(module.CANONICAL_RELATIONS) == module.CANONICAL_SET
 
 
 def test_relation_groups_partition_canonical_relations():

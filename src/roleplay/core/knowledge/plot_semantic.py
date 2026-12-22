@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """剧情语料的**语义向量检索通道**（跨语言检索层）。
 
 要解决的问题（分诊实测）
@@ -137,7 +136,7 @@ class SemanticIndex:
 
     @property
     def count(self) -> int:
-        return int(len(self.hashes)) if self.hashes is not None else 0
+        return len(self.hashes) if self.hashes is not None else 0
 
     def embed_query(self, text: str) -> np.ndarray | None:
         """查询侧嵌入；服务不可用时返回 None（调用方跳过通道，不抛异常）。"""

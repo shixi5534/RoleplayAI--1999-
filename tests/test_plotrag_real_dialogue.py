@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """真实对话回归（2026-09-12 用户实测 7 句）。
 
 背景：用户在实际对话里问下列 7 个名字，角色（无名者）的回答是「没接触过 / 记不清」。
@@ -15,7 +14,6 @@
 """
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import pytest

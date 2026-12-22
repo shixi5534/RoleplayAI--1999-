@@ -11,7 +11,7 @@
 本文件保留为 re-export 门面：既有 `from ..core.character_normalizer import ...`
 继续生效。新代码请 `from roleplay.core.text_norm import ...`。
 """
-from .text_norm import (  # noqa: F401
+from .text_norm import (
     LIGHT_FIELDS,
     LIST_FIELDS,
     normalize_card,

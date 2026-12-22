@@ -13,17 +13,23 @@ import asyncio
 import json
 import logging
 import math
-import re
 import threading
 import time
-from collections import Counter
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import quote, unquote
 
-from ..text_algo import BM25 as _BM25, CJK_RE as _CJK_RE, tokenize as _tokenize
+import numpy as np
+
+# 三个符号都自 text_algo 再导出：本模块内部用到 _BM25，而 _tokenize / _CJK_RE
+# 是**历史公共面**——tests/test_rag_pipeline.py 与 RAG 审计用例从本模块按这些
+# 名字导入。删掉会直接 ImportError（已实测），故显式标注 F401 豁免。
+from ..text_algo import BM25 as _BM25
+from ..text_algo import CJK_RE as _CJK_RE  # noqa: F401
+from ..text_algo import tokenize as _tokenize  # noqa: F401
 from ..types import RetrievedChunk, VectorStore
 from .embedder import EmbedderPort
+from .vector_index import VectorMatrixCache, cosine_scores
 
 logger = logging.getLogger(__name__)
 
@@ -82,12 +88,14 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 # ── BM25 稀疏检索（混合重排用，零依赖实现）──
 # 中文按单字切分、英文/数字按词切分，兼顾中英混排语料的关键词命中。
-_CJK_RE = re.compile(r"[一-鿿]")
+# 分词器与 CJK 正则都已上移到 core/text_algo（纯算法，被 rag 层共用），
+# 本模块只在顶部导入引用，不再本地重复定义。
 
 
 # _tokenize 已上移到 core/text_algo.tokenize（纯算法，被 rag 层共用）。
 
 # _BM25 已上移到 core/text_algo.BM25（纯算法，被 rag 层共用）。
+
 
 class KnowledgeBase(VectorStore):
     def __init__(
@@ -112,6 +120,10 @@ class KnowledgeBase(VectorStore):
         # 数据变更（add/remove/clear/load）会递增 _version 使缓存失效。
         self._version = 0
         self._bm25_cache: dict[tuple, tuple[list, _BM25]] = {}
+        # 余弦矩阵缓存（2026-12-08）：key=(命名空间, 版本号, 桶长度) -> 矩阵。
+        # 与 BM25 缓存共用 `_version` 失效机制，故五处写入路径（add/aadd/remove/
+        # _load/_reembed）一处都不用改。
+        self._vec_cache = VectorMatrixCache()
         if self._dir:
             try:
                 self._dir.mkdir(parents=True, exist_ok=True)
@@ -124,6 +136,7 @@ class KnowledgeBase(VectorStore):
     def _bump_version(self) -> None:
         self._version += 1
         self._bm25_cache.clear()
+        self._vec_cache.clear()
 
     def add(
         self,
@@ -233,18 +246,31 @@ class KnowledgeBase(VectorStore):
     def _collect(
         self, ns: list[str], query_vec: list[float], min_score: float
     ) -> tuple[list[RetrievedChunk], list[dict]]:
-        """按命名空间聚合候选，返回 (结果列表, 全量 item 列表)。"""
+        """按命名空间聚合候选，返回 (结果列表, 全量 item 列表)。
+
+        **余弦计算走 numpy 矩阵缓存**（2026-12-08）：原实现对每条候选调一次纯
+        Python ``_cosine``（两个生成器表达式 + 三次求和），实测本机知识库
+        （819 条 × 1024 维）单次检索 **105 ms**，占 lore_vector 通道耗时的 99%。
+        改为 ``A @ q`` 一次 matvec 后 **2.9 ms（36×）**。
+
+        语义契约（由 ``tests/test_vector_index_equivalence.py`` 用性质测试锁定）：
+        分数 = ``(A[i]·q) / (‖A[i]‖·‖q‖)``，与 ``_cosine`` 同定义；数值差在
+        1e-15 量级（浮点结合律），排序在真实数据上逐位一致。
+        """
         results: list[RetrievedChunk] = []
         all_items: list[dict] = []
         with self._lock:
             for n in ns:
-                for item in self._data.get(n, []):
-                    all_items.append(item)
-                    base = _cosine(query_vec, item["vec"])
+                bucket = self._data.get(n, [])
+                if not bucket:
+                    continue
+                all_items.extend(bucket)
+                scores = self._cosine_column(n, bucket, query_vec)
+                w = _ns_weight(n)
+                for item, base in zip(bucket, scores):
                     if base <= 0:
                         continue
-                    w = _ns_weight(n)
-                    score = round(base * w, 4)
+                    score = round(float(base) * w, 4)
                     if score < min_score:
                         continue
                     meta = dict(item.get("meta", {}))
@@ -256,6 +282,56 @@ class KnowledgeBase(VectorStore):
                         RetrievedChunk(text=item["text"], score=score, metadata=meta)
                     )
         return results, all_items
+
+    def _cosine_column(
+        self, namespace: str, bucket: list[dict], query_vec: list[float]
+    ) -> "np.ndarray":
+        """算出 ``bucket`` 每条目与查询的余弦（与 bucket 等长、对齐）。
+
+        为什么按**命名空间**分别缓存而不是一次性拼全库：不同命名空间的维度可能
+        不同（嵌入器切换中途落盘的历史数据），拼在一起会让维度判定退化。
+        命名空间级别的粒度也让缓存键与 ``_collect`` 的循环天然对齐。
+
+        维度不一致的条目：原实现逐条打 warning 并返回 0。这里把它们整体剔除
+        （得 0 分、不进候选），warning 只在**整批**不可用时打一次——避免
+        819 条脏数据刷出 819 行日志。
+        """
+        key = (tuple(sorted({namespace})), self._version, len(bucket))
+        # 2026-12-15 修（审查 P2-3）：把**查询向量的维度**传给缓存层，只建
+        # 「与查询同维度」的那部分行。旧实现按库内众数维度建矩阵，查询维度与
+        # 众数不同时下面 shape 检查直接整批返回 0 —— 少数派维度的条目本来
+        # 能得分（旧 `_cosine` 逐条比长度）却被静默丢掉。
+        q = np.asarray(query_vec, dtype=np.float64)
+        matrix, norms, usable = self._vec_cache.get(key, bucket, dim=q.shape[0])
+        if not usable:
+            # 查询维度在这个命名空间里一条都匹配不上（整批不可比）→ 一次 warning
+            # 说明原因，别让"检索什么都搜不到"变成无迹可寻的静默故障。
+            logger.warning(
+                "查询向量维度（%d）与命名空间 %s 的库内向量维度全部不一致，该批按 0 分处理；"
+                "请检查嵌入器配置或重建知识库向量",
+                q.shape[0], namespace,
+            )
+            return np.zeros(len(bucket), dtype=np.float64)
+        if matrix.shape[1] != q.shape[0]:
+            # 理论上不可达（get 已按 q.shape[0] 过滤）；留作防御性短路。
+            logger.warning(
+                "查询向量维度（%d）与命名空间 %s 的库内维度（%d）不一致，该批按 0 分处理；"
+                "请检查嵌入器配置或重建知识库向量",
+                q.shape[0], namespace, matrix.shape[1],
+            )
+            return np.zeros(len(bucket), dtype=np.float64)
+        scores = cosine_scores(q, matrix, norms)
+        if len(usable) == len(bucket):
+            return scores
+        # 有条目被剔除：把分数散射回原下标（剔除项保持 0）——顺序必须与 bucket 对齐，
+        # 否则 `zip(bucket, scores)` 会把分数配给错误的条目（静默串行）。
+        out = np.zeros(len(bucket), dtype=np.float64)
+        pos = {id(it): i for i, it in enumerate(usable)}
+        for j, it in enumerate(bucket):
+            k = pos.get(id(it))
+            if k is not None:
+                out[j] = scores[k]
+        return out
 
     def _bm25_scores(
         self, all_items: list[dict], ns_key: tuple, query: str
@@ -517,22 +593,60 @@ class KnowledgeBase(VectorStore):
                     ns = unquote(f.stem)
                 except Exception:  # noqa: BLE001
                     ns = f.stem
+                # ⚠ 形状预筛，避免"解析 82MB 只为丢掉"（2026-12-08 实测）：
+                # `knowledge_dir` 与剧情/正典层**共用同一个目录**，里面还有
+                # graph_<cid>.json（52MB）、plot_corpus_<cid>.json（20.6MB）、
+                # plot_graph_<cid>.json（9.7MB）等**不是本库数据**的文件。
+                # 旧实现对每个 *.json 都 `json.loads` 全文，然后因为"顶层不是 list"
+                # 走 `continue` 丢掉——净效果是把 82MB JSON 白解析一遍，
+                # 占 build_knowledge_base 的 1.97s 里的绝大部分。
+                # 这里先看首个非空白字符：本库落盘格式是 `json.dump(list)`，
+                # 故首字符必为 `[`；不是 `[` 的文件必然不是本库命名空间，直接跳过。
+                # 语义**完全等价**（旧代码对非 list 顶层同样什么都不做），
+                # 但把 82MB 的解析换成了 82 次单字节读取。
                 try:
+                    if not self._looks_like_namespace_file(f):
+                        continue
                     data = json.loads(f.read_text(encoding="utf-8"))
-                    if isinstance(data, list):
-                        self._data[ns] = data
-                        # 维持自增 id 不回退
-                        for it in data:
-                            try:
-                                num = int(str(it.get("id", "")).split("-")[-1])
-                                self._seq = max(self._seq, num)
-                            except (ValueError, TypeError):
-                                pass
-                        self._reembed_ns_if_needed(ns, data)
                 except (OSError, ValueError, TypeError):
                     continue
+                if isinstance(data, list):
+                    self._data[ns] = data
+                    # 维持自增 id 不回退
+                    for it in data:
+                        try:
+                            num = int(str(it.get("id", "")).split("-")[-1])
+                            self._seq = max(self._seq, num)
+                        except (ValueError, TypeError):
+                            pass
+                    self._reembed_ns_if_needed(ns, data)
             # 加载完成，重置版本（使 BM25 缓存失效，重新基于磁盘内容建索引）
             self._version = 0
             self._bm25_cache.clear()
+            # 2026-12-15 修（审查 P2-3）：向量矩阵缓存同样必须清 —— 版本号重置
+            # 回 0 后，旧的 (ns, 0, n) 键会**命中加载前建的矩阵**（内容已变），
+            # 检索静默用旧向量打分。`_bump_version` 会清两者，`_load` 这里漏了。
+            self._vec_cache.clear()
         except OSError:
             pass
+
+    @staticmethod
+    def _looks_like_namespace_file(path: Path) -> bool:
+        """该文件的首个非空白字符是否为 ``[``（= 本库落盘格式）。
+
+        本库 ``_save_ns`` 写的是 ``json.dumps(list_of_items)``，顶层必为数组。
+        剧情/正典层的图谱与语料文件顶层是对象，会在第一个字符就被排除——
+        省掉整份解析（实测最大一份 52MB）。
+
+        读不到（权限/IO）时返回 True：让上层走原来的异常路径，保持错误可见性不变。
+        """
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                while True:
+                    ch = fh.read(1)
+                    if not ch:
+                        return False   # 空文件：无论如何都解析不出列表
+                    if not ch.isspace():
+                        return ch == "["
+        except OSError:
+            return True

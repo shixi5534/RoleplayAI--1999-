@@ -17,7 +17,6 @@
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -25,14 +24,7 @@ import pytest
 from roleplay.config import Settings
 from roleplay.core.settings import (
     DOMAIN_VIEWS,
-    AppSettings,
-    ChannelSettings,
-    ConversationSettings,
-    LLMSettings,
-    MemorySettings,
-    RetrievalSettings,
     SettingsView,
-    VoiceSettings,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -125,7 +117,12 @@ ALL_DEAD = SCRIPT_ONLY_DEAD | TRULY_DEAD
 #:   222  2026-11-14 通道调度：+kb_channel_timeout / +kb_compendium_warmup
 #:        —— 通道超时原先硬编码 10.0s 不可配，实测 compendium 冷启动 3.16s 会被误判超时；
 #:        预热开关把 3.16s 挪到启动期（实测降到 49ms）。两者都属检索域配置。
-EXPECTED_FIELD_COUNT = 222
+#:   224  2026-12-09 STT 语种可配：+whisper_language / +whisper_initial_prompt
+#:        —— stt.py 里 language="zh" 与中文 initial_prompt 原先是**双写死**的，与
+#:        voice_language="en" 默认配置矛盾。实测边缘英文音频（edge-tts 合成）返回
+#:        "转写语音识别，译试证。这是一个运输的诗词。这些人都不认识"；把 language
+#:        改为自动检测后 6 段中英样本全对。补字段是修 bug，不是扩配置面。
+EXPECTED_FIELD_COUNT = 224
 
 
 @pytest.fixture(scope="module")

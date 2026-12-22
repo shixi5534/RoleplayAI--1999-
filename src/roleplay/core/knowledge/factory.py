@@ -29,17 +29,17 @@ from .channels.lore_graph import LoreGraphChannel
 from .channels.lore_vector import LoreVectorChannel
 from .channels.plot_graph import PlotGraphChannel
 from .channels.web import WebChannel
-from .embedder import build_embedder
-from .vector_store import KnowledgeBase
-from .web_search import build_web_search
-from .memory_tier import LongTermMemory
 from .character_store import CharacterStore
 from .compendium_adapter import CompendiumRegistry
-from .profile import UserProfile
-from .plot_graph import PlotGraphRegistry
+from .embedder import build_embedder
 from .graph_ppr import parse_exempt_sources
 from .graph_search import GraphSearchRegistry
+from .memory_tier import LongTermMemory
+from .plot_graph import PlotGraphRegistry
+from .profile import UserProfile
 from .registry import ChannelRegistry
+from .vector_store import KnowledgeBase
+from .web_search import build_web_search
 
 
 @dataclass
@@ -119,6 +119,9 @@ def build_services(settings: Settings | None = None) -> KnowledgeServices:
                 role_weight=s.compendium_role_weight,
                 graph_max_edges=s.compendium_graph_max_edges,
                 rerank_pool=s.compendium_rerank_pool,
+                # 向量通道的 qvec 用共享嵌入器（与 lore/plot 同一实例：TTL 缓存 +
+                # 单飞已跨通道复用）。None → 向量路自动关闭。
+                embedder=getattr(kb, "_emb", None),
             )
         except Exception as exc:  # noqa: BLE001 —— 图 RAG 层永不拖垮主链路
             logging.getLogger(__name__).warning("图 RAG 注册表装配失败：%s", exc)
@@ -242,6 +245,15 @@ def _warmup_compendium(compendium) -> None:
 
     为什么失败只告警：预热是优化不是功能。compendium 数据缺失/损坏时，
     通道本身的 available()/降级路径会正确处理，预热不该让应用起不来。
+
+    **为什么不并行**（2026-12-08 实测后保留串行）：曾评估把预热丢到后台线程/
+    ``asyncio.to_thread``，让 ``/health`` 与静态资源先可用。放弃的理由是：
+    预热产物是 ``CompendiumRegistry`` 内部的**单例缓存**，后台预热与首个真实
+    检索会**同时**触发加载同一个 11.5MB 图（两次 JSON 解析 + 两次建 LexicalIndex），
+    总 CPU 成本翻倍且可能两套实例并存（写入互相不可见，是本项目踩过的坑）。
+    正确做法是加锁单飞，而单飞只是把"等待"从启动期挪到首轮——对**总时间**零收益，
+    只对"启动后立刻有人访问"这一窄场景有感知收益，却引入了并发正确性面。
+    结论：保留串行预热。它的成本已经在别处被吃掉（见下条）。
     """
     if compendium is None:
         return
@@ -253,7 +265,16 @@ def _warmup_compendium(compendium) -> None:
         # 传空角色 id 只做「数据文件加载」这部分，不跑检索。
         getter = getattr(compendium, "get", None)
         if callable(getter):
-            getter()
+            searcher = getter()
+            # 2026-12-22：词面通道（lex）的索引是 `retriever.lex_index` 的**首次访问
+            # 才构建**的 property（5,280 块实测 2.2s）。预热不摸它，这 2.2s 就会落在
+            # 第一句用户消息的检索里。这里先摸一次，把它挪回启动期。
+            retr = getattr(searcher, "retriever", None)
+            if retr is not None:
+                try:
+                    _ = retr.lex_index  # noqa: F841 —— 触发构建（缓存到 retriever 上）
+                except Exception as exc:  # noqa: BLE001 —— 词面索引缺失不该阻断启动
+                    logger.warning("compendium 词面索引预热跳过：%s", exc)
         logger.info("compendium 通道预热完成：%.2fs", time.perf_counter() - t0)
     except Exception as exc:  # noqa: BLE001 —— 预热永不阻断启动
         logger.warning("compendium 预热失败（不影响功能，首轮会懒加载）：%s", exc)
@@ -287,8 +308,11 @@ def _build_entity_expander(s):
     if not bool(getattr(s, "plot_entity_expand_enabled", False)):
         return None
     try:
-        from roleplay.core.knowledge.plot_entity_expand import (  # noqa: PLC0415
-            EntityExpander, LLMEntityIdentifier, NullIdentifier, StaticMapIdentifier,
+        from roleplay.core.knowledge.plot_entity_expand import (
+            EntityExpander,
+            LLMEntityIdentifier,
+            NullIdentifier,
+            StaticMapIdentifier,
         )
 
         backend = str(getattr(s, "plot_entity_expand_backend", "static") or "static")

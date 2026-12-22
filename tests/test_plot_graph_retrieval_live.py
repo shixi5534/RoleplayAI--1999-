@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """剧情图谱**真实数据**端到端检索（pytest 可收集版）。
 
 背景：``scripts/test_plot_graph_retrieval.py`` 是同一套检查的 CLI 版本，但它位于
@@ -19,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from roleplay.core.knowledge.plot_graph import PlotGraphRegistry
+from roleplay.core.knowledge.plot_graph import PlotGraphRegistry  # noqa: F401  (类型提示/调试用)
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS_PATH = ROOT / "data" / "knowledge" / "plot_corpus_wu_ming_zhe.json"
@@ -39,17 +38,16 @@ def _load_script(name: str):
 
 
 @pytest.fixture(scope="module")
-def live():
-    """(retriever, 脚本模块, text→hash)。缺真实数据则跳过整组。"""
+def live(shared_plot_registry):
+    """(retriever, 脚本模块, text→hash)。缺真实数据则跳过整组。
+
+    审查 P2-6：registry 改用 conftest 的 session 级共享实例，
+    避免本文件与其它 plotrag 用例重复解析同一份图谱 JSON。
+    """
     if not (CORPUS_PATH.is_file() and GRAPH_PATH.is_file()):
         pytest.skip("缺少真实剧情语料/图谱")
     mod = _load_script("test_plot_graph_retrieval.py")
-    registry = PlotGraphRegistry(
-        corpus_dir=str(ROOT / "data" / "knowledge"),
-        graph_dir=str(ROOT / "data" / "knowledge"),
-        alias_dir=str(ROOT / "data" / "lore"),
-    )
-    retr = registry.get(CHARACTER)
+    retr = shared_plot_registry.get(CHARACTER)
     if retr is None or not retr.corpus.chunks:
         pytest.skip("剧情图谱未能加载")
     text2hash: dict[str, str] = {}

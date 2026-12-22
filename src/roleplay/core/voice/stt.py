@@ -86,6 +86,65 @@ async def _run_stt_inference(fn):
     return await loop.run_in_executor(_STT_EXECUTOR, fn)
 
 
+def _prompt_matches_language(prompt: str, language: str) -> bool:
+    """判断 initial_prompt 的语种是否与 language 一致（保守判定，不一致即丢弃）。
+
+    faster-whisper 的 initial_prompt 不是"软提示"而更接近"输出语言先验"：
+    小模型（base/tiny）尤其会把跨语种的 prompt 当作"必须输出该语言"的强指令。
+
+    实测证据（2026-12-09，英文音频 + language=zh）：
+      带中文 prompt   → "转写语音识别，译试证。这是一个运输的诗词。这些人都不认识"
+      不带 prompt     → "The quick brown fox jumps over the lazy dog…"
+    同一段音频、同一模型，只去掉 prompt 就从乱码变正确。
+
+    判定规则：
+    - prompt 为空 → 视为一致（无引导，不产生跨语种诱导）；
+    - language 是中文类（zh 系列）→ 要求 prompt 含中日韩字符；
+    - 其它语种 → 要求 prompt **不含**中日韩字符（拉丁/西里尔等按"非 CJK"放行）。
+    """
+    if not prompt:
+        return True
+    has_cjk = any(
+        "\u4e00" <= ch <= "\u9fff"  # CJK 统一汉字
+        or "\u3040" <= ch <= "\u30ff"  # 平假名/片假名
+        or "\uac00" <= ch <= "\ud7af"  # 谚文
+        for ch in prompt
+    )
+    if language.lower().startswith("zh"):
+        return has_cjk
+    return not has_cjk
+
+
+def _detect_language_quick(model, audio_path: str) -> str:
+    """轻量语种探测：只在自动检测模式下决定"要不要注入中文 prompt"。
+
+    为什么需要它：中文 initial_prompt 对中文音频是**有益**的（实测能把繁体
+    输出纠正成简体、把"识别"从"时别"纠正回来），但对英文音频会轻微掉标点。
+    自动检测模式下没有"已知语种"可判断，所以先探测一次语种。
+
+    实现要点：
+    - faster-whisper 的 `detect_language` 只接受已解码的波形数组（传路径会
+      AttributeError: 'str' object has no attribute 'dtype'），所以先用
+      `decode_audio` 取前 30 秒波形；
+    - 任何异常都返回 ""（当作未知语种），**绝不让探测失败影响转写本身**——
+      探测只是优化，转写才是主路径。
+    """
+    try:
+        from faster_whisper.audio import decode_audio
+        import numpy as np
+
+        audio = decode_audio(audio_path, sampling_rate=16000)
+        # 只取前 30 秒足够判语种，避免长音频拖慢探测
+        audio = np.asarray(audio, dtype=np.float32)[: 16000 * 30]
+        if audio.size == 0:
+            return ""
+        lang, _prob, _all = model.detect_language(audio)
+        return str(lang or "")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("STT 语种探测失败（按未知处理）: %s", exc)
+        return ""
+
+
 def _get_whisper_model(model_name: str, model_path_override: str = ""):
     """延迟加载 faster-whisper 模型（单例缓存，线程安全）。
 
@@ -96,7 +155,7 @@ def _get_whisper_model(model_name: str, model_path_override: str = ""):
     Returns:
         faster_whisper.WhisperModel 实例
     """
-    global _whisper_model, _whisper_model_name  # noqa: PLW0603
+    global _whisper_model, _whisper_model_name
 
     cache_key = model_path_override or model_name
     if _whisper_model is not None and _whisper_model_name == cache_key:
@@ -219,12 +278,63 @@ _HALLUCINATION_PHRASES_EN = frozenset({
     "okay", "ok", "yeah", "uh",
 })
 
-# 正则模式：字幕署名格式（scribe-transcribe HALLUCINATION_PATTERNS）
+# 正则模式：字幕署名格式（scribe-transcribe HALLUCINATION_PATTERNS）。
+#
+# ⚠️ 2026-12-15 修（审查 P1-2：误删正常正文）：
+# 旧写法是 `字幕[:：]?...`——**冒号可选**、后面还能跟 0~20 个任意汉字，于是
+# `_filter_hallucinations` 的全量 `.sub()` 把正常句子整段吃掉：
+#   "这个字幕组真不错"      → "这个"
+#   "今天看了字幕组做的视频" → "今天看了"
+# 署名的形态是「标签 + 冒号 + 名字」，**冒号就是它的判据**；没冒号的空格分隔
+# 署名链（`字幕制作 张三`）由 `_RE_CREDIT_TAIL_ZH` 在**尾部**处理——只在尾部动，
+# 正文里出现的同名单词不会被吃。故这里把冒号改为**必需**。
 _RE_SUBTITLE_CREDIT_ZH = re.compile(
-    r"字幕[:：]?\s*[\u4e00-\u9fa5\w]{0,20}"
-    r"|字幕组[:：]?\s*[\u4e00-\u9fa5\w]{0,20}"
-    r"|翻译[:：]\s*[\u4e00-\u9fa5\w]{0,20}"
-    r"|压制[:：]\s*[\u4e00-\u9fa5\w]{0,20}"
+    r"(?:字幕(?:组|制作|翻译|压制)?|翻译|压制)\s*[:：]\s*[\u4e00-\u9fa5\w·]{0,20}"
+)
+
+# 正则模式：**带空格分隔**的字幕/音乐署名链（第8轮，2026-12-09 实测补充）。
+#
+# 现象：中文音频（edge-tts 合成"这本书我读了三遍，每次都有新的感受。"）在
+# auto 检测 + 中文 initial_prompt 下，尾部多出幻觉：
+#   "这本书读了三遍,每次都有新的感受。作词 作曲 赵晓晦"
+# 而既有黑名单里只有**无空格**的"作词作曲"，`endswith("作词 作曲")` 匹配不上，
+# 末尾的人名"赵晓晦"更不在任何表里 —— 于是整段幻觉原样返回给用户。
+#
+# Whisper 的音乐/视频片尾幻觉几乎总是这种"角色标记 + 姓名"的空格分隔链。
+# 从**尾部**匹配：一串由 作词/作曲/编曲/演唱/… 等标记开头、
+# 允许夹带姓名与空白的内容。
+_RE_CREDIT_TAIL_ZH = re.compile(
+    r"(?:[，,、;；。！!？?\s]+"
+    r"(?:作词|作曲|编曲|填词|谱曲|演唱|主唱|制作人|出品人|监制|导演|剪辑|录音|混音|母带"
+    r"|字幕制作|字幕翻译|字幕压制|字幕组|字幕|翻译|压制|校对|后期)"
+    # ⚠️ 2026-12-15 修（审查 P1-2）：这里原来是 ``[\s:：]*`` —— **允许零个**分隔符，
+    # 于是「标记 + 任意汉字」都被当成署名，把正常句子截断：
+    #   "视频不错，翻译得很好" → "视频不错"
+    #   "我们约好，后期再聊"   → "我们约好"
+    # 署名的固有形态是「标记 + 冒号/空格 + 名字」。改为**至少一个**空格或冒号。
+    r"(?:[\s:：]+[\u4e00-\u9fa5A-Za-z·]{0,12})?)+\s*$"
+)
+
+# 单独的「人名」式幻觉尾（"作词 作曲"之后再挂一个无标记的中文名）：
+# 仅在**已经是署名链**的上下文里才启用，避免误伤正常正文
+# （如"这是我的朋友小明"这类以人名结尾的正常句子）。
+#
+# ⚠️ 2026-12-15 修（审查 P1-2）：旧实现在**整段文本任何位置**出现署名关键词
+# 时就用这个正则删尾 2-4 个汉字，于是：
+#   "这本书的翻译，我很喜欢" → "这本书的翻译"
+#   "我看了翻译，很好"       → "我看了翻译"
+# 关键词出现在正文里 ≠ 这句话是片尾署名。改为要求**紧邻的上下文**是一个
+# 署名链（标记 + 冒号/空格 + 名字），见 `_RE_CREDIT_INLINE_ZH`。
+_RE_CREDIT_NAME_TAIL_ZH = re.compile(r"[\s,，、:：]+[\u4e00-\u9fa5]{2,4}\s*$")
+
+#: 「署名链」的**上下文**判据：出现在行首或分隔符之后、且标记后面真的跟着
+#: 冒号/空格与名字（`作词: 张三`、`字幕制作 张三`）。
+#: 只用于决定「能不能删尾部那个无标记人名」，不用于截断本身。
+_RE_CREDIT_INLINE_ZH = re.compile(
+    r"(?:^|[，,、;；。！!？?\s])"
+    r"(?:作词|作曲|编曲|填词|谱曲|演唱|主唱|制作人|出品人|监制|导演|剪辑|录音|混音|母带"
+    r"|字幕制作|字幕翻译|字幕压制|字幕组|字幕|翻译|压制|校对|后期)"
+    r"[\s:：]+[\u4e00-\u9fa5A-Za-z·]{0,12}"
 )
 _RE_SUBTITLE_CREDIT_EN = re.compile(
     r"(?i)subtitles?\s+by\s+[\w\s\.]{0,30}"
@@ -397,8 +507,50 @@ def _strip_tail_hallucination(text: str) -> str:
                 removed = True
                 break
 
-        if not removed:
-            break
+        if removed:
+            continue
+
+        # 第8轮：带空格分隔的署名链（"作词 作曲 赵晓晦"）。
+        # 先剥命名链本身，再剥链后单独挂着的人名（只有链条命中过才允许剥人名，
+        # 避免把"…这是我的朋友小明"这类正常句子的人名误删）。
+        credit_hit = False
+        m_credit = _RE_CREDIT_TAIL_ZH.search(stripped)
+        if m_credit and m_credit.start() > 0:
+            # 保留正文自身的句末标点：幻觉是**追加**在完整句子后面的，
+            # 正则为了锚定标记会吃进去前面的分隔符（"…新的感受。作词 作曲"），
+            # 其中若含句末标点，它属于正文，截断后要还回去，
+            # 否则每个命中句都会丢掉句号（"新的感受。" → "新的感受"）。
+            cut = m_credit.start()
+            sep_end = cut
+            while sep_end < len(stripped) and stripped[sep_end] in "，,、;；。！!？? \t":
+                sep_end += 1
+            tail_sep = ""
+            for ch in stripped[cut:sep_end]:
+                if ch in "。！？!?.":
+                    # 取**第一个**句末标点：Asr 偶发输出「。！」这类连写标点，
+                    # 若取最后一个会把正文自己的句号替换掉（"新的感受。" → "新的感受！"）。
+                    tail_sep = ch
+                    break
+            result = stripped[:cut] + tail_sep
+            credit_hit = True
+        else:
+            # 链条已不在尾部（可能只剩姓名）：**仅当**文中确实存在一条
+            # 「标记 + 冒号/空格 + 名字」形态的署名链时才允许剥尾部人名。
+            # ⚠️ 2026-12-15 修（审查 P1-2）：旧实现只要**任何位置**出现署名
+            # 关键词（"翻译"/"后期"/"字幕"…）就剥尾部 2-4 个汉字，把正常句子
+            # 截断："这本书的翻译，我很喜欢" → "这本书的翻译"；
+            # "我们约好，后期再聊" → "我们约好"；"我看了翻译，很好" → "我看了翻译"。
+            # 关键词出现在正文里 ≠ 这是片尾署名。
+            if _RE_CREDIT_INLINE_ZH.search(stripped):
+                m_name = _RE_CREDIT_NAME_TAIL_ZH.search(stripped)
+                if m_name and m_name.start() > 0:
+                    result = stripped[: m_name.start()].rstrip(" ，、；：！？.,!?")
+                    credit_hit = True
+
+        if credit_hit:
+            continue
+
+        break
 
     return result
 
@@ -486,7 +638,51 @@ async def transcribe_audio(
         # "Use larger models (medium/large) for initial_prompt to be effective; on 'tiny' the bias effect is minimal"
         # base 模型介于 tiny 和 small 之间，initial_prompt 仍有一定效果但不宜过长。
         # 只放最关键的领域术语，避免引导偏差。
-        enhanced_prompt = "以下是普通话简体中文的语音转写。迭代，语音识别，语音合成。"
+        #
+        # 第8轮修复（2026-12-09）：language 与 initial_prompt 原先**双双写死**为中文，
+        # 与 voice_language="en" 的默认配置矛盾。实测英文音频（edge-tts 合成）：
+        #   写死 zh + 中文 prompt → "转写语音识别，译试证。这是一个运输的诗词。这些人都不认识"
+        #   language=en            → 逐字正确
+        # 修复分两步：
+        # 1. language 从配置读，默认 ""（自动检测）——实测 6 段中英样本全对
+        #    （language_probability 0.989~1.000），从根上消除"配置语种 vs 音频语种"矛盾；
+        # 2. prompt 只在**与最终识别语种一致**时注入。自动检测下先取 info.language
+        #    再决定是否带 prompt，避免跨语种 prompt 被小模型当成"必须输出该语言"。
+        stt_language = (getattr(settings, "whisper_language", "") or "").strip()
+        # 语种明确时按配置过滤一次；自动检测时留待拿到 info 后再判（见下）。
+        configured_prompt = (
+            getattr(settings, "whisper_initial_prompt", "") or ""
+        ).strip()
+        enhanced_prompt = configured_prompt
+        if stt_language and not _prompt_matches_language(
+            enhanced_prompt, stt_language
+        ):
+            logger.debug(
+                "STT initial_prompt 语种与 language=%r 不匹配，已忽略（防跨语种诱导）",
+                stt_language,
+            )
+            enhanced_prompt = ""
+        # 自动检测模式下，用中文 prompt 是**有益**的：实测同一段中文音频，
+        # 带中文 prompt 输出简体且专名正确，不带则输出繁体且"识别"→"时别"。
+        # 但英文音频带中文 prompt 会掉一个标点（"quick-brown fox"），
+        # 所以只在检测到中文语种时才注入。
+        _ZH_PROMPT_DEFAULT = (
+            "以下是普通话简体中文的语音转写。迭代，语音识别，语音合成。"
+        )
+        if not stt_language and not enhanced_prompt:
+            # 自动检测 + 未显式配置 prompt：先跑一次轻量检测，中文才带 prompt。
+            # ⚠️ 2026-12-15 修（审查 P2-2）：这一步**必须**进 executor。旧实现直接
+            # 在事件循环里调 `_detect_language_quick` → `decode_audio` 解码整段音频
+            # + `model.detect_language` 跑一遍编码器前向，几百毫秒到数秒的纯 CPU
+            # 工作会把整个 asyncio 循环卡住（用户在语音页看到的表现为「发完语音
+            # 整个网页都卡住了」）。这里用同一个单线程 STT executor 排队，既移出
+            # 事件循环，也保持 CPU 并发上限不变（不会与 transcribe 并行抢核）。
+            detected = await _run_stt_inference(
+                lambda: _detect_language_quick(model, tmp_path)
+            )
+            if detected and detected.startswith("zh"):
+                enhanced_prompt = _ZH_PROMPT_DEFAULT
+            stt_language = ""  # 保持自动，不锁死
         # 第5轮：移除 hotwords 参数（base 模型下污染输出）
 
         # 转录 + 拼接整体放进 executor：faster-whisper 的 transcribe() 返回 generator，
@@ -495,7 +691,7 @@ async def transcribe_audio(
         def _transcribe_and_join() -> str:
             segments, _info = model.transcribe(
                 tmp_path,
-                language="zh",
+                language=stt_language or None,
                 beam_size=5,
                 best_of=3,
                 patience=1,
@@ -518,7 +714,7 @@ async def transcribe_audio(
                 compression_ratio_threshold=2.4,
                 log_prob_threshold=-1.0,
                 hallucination_silence_threshold=2.0,
-                initial_prompt=enhanced_prompt,
+                initial_prompt=enhanced_prompt or None,
                 # 第5轮：移除 hotwords（base 模型下污染输出）
             )
             return "".join(seg.text for seg in segments).strip()

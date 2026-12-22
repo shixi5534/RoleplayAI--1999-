@@ -33,14 +33,14 @@ DOMAIN_VIEWS: dict[str, type[SettingsView]] = {
 }
 
 __all__ = [
-    "SettingsView",
-    "setting_field",
     "DOMAIN_VIEWS",
     "AppSettings",
-    "LLMSettings",
-    "RetrievalSettings",
-    "MemorySettings",
-    "ConversationSettings",
-    "VoiceSettings",
     "ChannelSettings",
+    "ConversationSettings",
+    "LLMSettings",
+    "MemorySettings",
+    "RetrievalSettings",
+    "SettingsView",
+    "VoiceSettings",
+    "setting_field",
 ]

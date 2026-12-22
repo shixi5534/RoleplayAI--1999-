@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M-12（eval 报告扩展）单测：trace_agg / ablation / diff / bucket 归因。
 
 契约来源（逐字）：架构 §7.6.4 顶层表 + 表 7.6.4-a（trace_agg）+ 表 7.6.4-b（ablation）
@@ -25,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from eval_plot_rag import (  # noqa: E402
+from eval_plot_rag import (
     ACTIVATION_KEYS,
     MARGIN_BUCKET_EDGES,
     aggregate_traces,
@@ -36,7 +35,8 @@ from eval_plot_rag import (  # noqa: E402
     mcnemar_ablation,
     trace_invariance,
 )
-from roleplay.core.knowledge.retrieval_trace import (  # noqa: E402
+
+from roleplay.core.knowledge.retrieval_trace import (
     ABLATION_SCHEMA,
     CHANNEL_ORDER,
     ChannelSkipReason,

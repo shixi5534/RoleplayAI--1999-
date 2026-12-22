@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """QA 边界验证合集（由 3 份独立 QA 报告合并，2026-09-29）。
 
 覆盖**边界与击穿**场景，与 `test_emotion.py` / `test_profile.py` 的常规路径互补：
@@ -20,7 +19,6 @@
 # ============================================================================
 import asyncio
 import json
-import re
 import time
 
 import pytest
@@ -36,7 +34,7 @@ from roleplay.core.emotion.mapping import Live2DEmotionMapper
 from roleplay.core.llm.mock import MockLLMProvider
 from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.rag.memory import InMemoryVectorStore
-from roleplay.models.chat import ChatRequest, EMOTION_PARENT, EmotionLabel, EmotionInfo
+from roleplay.models.chat import EMOTION_PARENT, ChatRequest, EmotionInfo
 
 ALL_15 = [
     "happy", "sad", "angry", "anxious", "surprise", "fear", "neutral",
@@ -339,16 +337,12 @@ async def test_c3_score_string_with_regex_fallback():
 # ============================================================================
 # 来源：tests/test_qa_profile_verify.py（原 663 行）—— 用户画像边界（去重 / 提取器 / 注入 / 并发隔离 / 击穿）
 # ============================================================================
-import asyncio
-import json
 import tempfile
-import time
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
-from roleplay.core.emotion.detector import KeywordEmotionDetector
 from roleplay.core.knowledge.embedder import HashingEmbedder
 from roleplay.core.knowledge.extractors import (
     LLMProfileExtractor,
@@ -359,12 +353,9 @@ from roleplay.core.knowledge.profile import UserProfile
 from roleplay.core.knowledge.profile_models import ProfileEntry, normalize_key
 from roleplay.core.knowledge.vector_store import KnowledgeBase
 from roleplay.core.llm.mock import MockLLMProvider
-from roleplay.core.orchestrator import ChatOrchestrator
 from roleplay.core.persona_prompt import build_roleplay_prompt
 from roleplay.core.rag.base import RetrievedChunk
-from roleplay.core.rag.memory import InMemoryVectorStore
 from roleplay.core.session_memory import SessionMemory
-from roleplay.models.chat import ChatRequest
 
 
 # ───────────────────────── 夹具 ─────────────────────────
@@ -727,18 +718,26 @@ async def test_b3_inject_count_leq_topk():
 
 
 async def test_b3_persist_schedule_cursor():
-    """EXTRACT_EVERY=2 → 第 2/4 轮提取，游标不重复；clear 后重置。"""
+    """EXTRACT_EVERY=2 → 第 2/4 轮提取，游标不重复；clear 后重置。
+
+    审查 P2-4 后抽取在后台任务里跑（不阻塞回复），断言前显式 drain。
+    """
     with tempfile.TemporaryDirectory() as td:
         orch, up = _profile_orchestrator(td, extract_every=2)
         await orch.run(ChatRequest(session_id="s", message="我喜欢咖啡"))
+        await orch.drain_memory_work()
         assert up.count() == 0  # 第 1 轮不提取
         await orch.run(ChatRequest(session_id="s", message="我习惯早起"))
+        await orch.drain_memory_work()
         n2 = up.count()
         assert n2 >= 1  # 第 2 轮提取
         c2 = orch._profile_cursor.get("s", 0)
+        assert c2 > 0  # 游标是时间戳，推进后必大于 0
         await orch.run(ChatRequest(session_id="s", message="我养了猫"))
+        await orch.drain_memory_work()
         assert up.count() == n2  # 第 3 轮不是提取点
         await orch.run(ChatRequest(session_id="s", message="我住在北京"))
+        await orch.drain_memory_work()
         n4 = up.count()
         assert n4 > n2  # 第 4 轮提取新轮次
         # 游标推进，不重复提取第 2 轮内容：咖啡/早起不应重复计数
@@ -761,6 +760,7 @@ async def test_b3_disabled_no_inject_no_extract():
         )
         assert "【用户资料】" not in system_prompt
         await orch.run(ChatRequest(session_id="s", message="我喜欢咖啡"))
+        await orch.drain_memory_work()
         # 不提取（extract_every=1 但 enable=False）
         assert up.count() == 1  # 仍是预置的 1 条
 
@@ -997,15 +997,8 @@ async def test_c5_list_items_deepcopy_nested(profile):
 # ============================================================================
 # 来源：tests/test_qa_profile_r2_verify.py（原 162 行）—— 画像并发竞态（多 key×多任务 / 锁语义 / 无死锁 / 共享 KB）
 # ============================================================================
-import asyncio
-from collections import Counter
 
 import pytest
-
-from roleplay.core.knowledge.embedder import HashingEmbedder
-from roleplay.core.knowledge.profile import UserProfile
-from roleplay.core.knowledge.profile_models import ProfileEntry
-from roleplay.core.knowledge.vector_store import KnowledgeBase
 
 
 @pytest.fixture

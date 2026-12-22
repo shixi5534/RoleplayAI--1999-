@@ -182,7 +182,7 @@ class Audio8Engine:
         # 队列已经保证串行，这里的等待应该是 0）。超时视为可重试故障。
         try:
             await asyncio.wait_for(self._sem.acquire(), timeout=queue_timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise VoiceEngineError(
                 f"Audio8 队列等待超时（{queue_timeout:.0f}s，单卡串行推理积压）",
                 retryable=True,

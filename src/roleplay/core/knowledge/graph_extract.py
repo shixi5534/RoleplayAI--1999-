@@ -143,7 +143,7 @@ class GraphExtractor:
                 ),
                 timeout=self._timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("图谱抽取超时（%.1fs）", self._timeout)
             return None
         except Exception as exc:  # noqa: BLE001
@@ -201,7 +201,7 @@ class GraphCache:
             (self._dir / f"{chunk_hash}.json").write_text(
                 json.dumps(data, ensure_ascii=False), encoding="utf-8"
             )
-        except OSError as exc:  # noqa: BLE001
+        except OSError as exc:
             logger.warning("抽取缓存写入失败 %s：%s", chunk_hash, exc)
 
     def clear(self) -> int:
@@ -213,7 +213,7 @@ class GraphCache:
             try:
                 p.unlink()
                 removed += 1
-            except OSError:  # noqa: BLE001
+            except OSError:
                 pass
         return removed
 

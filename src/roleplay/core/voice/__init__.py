@@ -44,7 +44,7 @@ def build_voice_service(settings=None):
 
 
 __all__ = [
-    "transcribe_audio",
-    "synthesize_speech",
     "build_voice_service",
+    "synthesize_speech",
+    "transcribe_audio",
 ]

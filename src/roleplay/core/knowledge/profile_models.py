@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -40,7 +40,7 @@ def normalize_key(key: str) -> str:
 
 def now_iso() -> str:
     """ISO8601 UTC 时间戳（metadata 落盘与 updated_at 用）。"""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class ProfileEntry(BaseModel):

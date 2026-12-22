@@ -26,19 +26,17 @@ from roleplay.core.knowledge.graph_store import (
     build_local_endpoint_map,
     chunk_text_hash,
     entity_id,
-    norm_name,
     resolve_endpoint,
 )
-from roleplay.core.knowledge.plot_corpus import PlotCorpus, plot_namespace
+from roleplay.core.knowledge.plot_corpus import PlotCorpus
 from roleplay.core.knowledge.plot_graph import (
     PlotGraphRegistry,
     PlotGraphRetriever,
     build_plot_graph,
     is_noise_entity,
 )
-from roleplay.core.knowledge.vector_store import KnowledgeBase, _BM25, _cosine, _tokenize
+from roleplay.core.knowledge.vector_store import _BM25, KnowledgeBase, _cosine, _tokenize
 from roleplay.core.persona_prompt import (
-    RELATIVE_SCORE_GATE,
     _filter_chunks,
     build_graph_context,
     build_plot_context,
@@ -261,7 +259,7 @@ def test_graph_build_is_idempotent_via_cache(tmp_path):
         def __init__(self) -> None:
             self.calls = 0
 
-        async def extract(self, text, system=None):  # noqa: ANN001
+        async def extract(self, text, system=None):
             self.calls += 1
             return {"entities": [{"name": "凯拉", "aliases": []}], "relations": []}
 
@@ -381,7 +379,7 @@ def test_relation_endpoint_resolves_within_chunk_entities():
 
 def test_build_graph_from_chunks_drops_ambiguous_relations(tmp_path):
     """AUDIT-F4（端到端）：歧义关系不落图，无歧义关系正常落图。"""
-    from roleplay.core.knowledge.graph_extract import GraphCache, build_graph_from_chunks
+    from roleplay.core.knowledge.graph_extract import GraphCache
 
     payload = {
         "entities": [
@@ -395,7 +393,7 @@ def test_build_graph_from_chunks_drops_ambiguous_relations(tmp_path):
     }
 
     class _Extractor:
-        async def extract(self, text, system=None):  # noqa: ANN001
+        async def extract(self, text, system=None):
             return payload
 
     st = GraphStore(tmp_path / "g.json", min_confidence=0.5)
@@ -586,10 +584,10 @@ def test_orchestrator_graph_path_off_by_default_and_optional():
                                      "edge": "无名者 —持有→ 发条装置"})
 
     class _StubRegistry:
-        def get(self, character_id):  # noqa: ANN001
+        def get(self, character_id):
             return self
 
-        def retrieve(self, query: str):  # noqa: ANN001
+        def retrieve(self, query: str):
             return [chunk]
 
     def _orch(enabled: bool) -> ChatOrchestrator:

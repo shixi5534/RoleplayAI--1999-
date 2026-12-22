@@ -7,7 +7,7 @@ RAG / 剧情图谱 / lore 图谱 / 图 RAG / 联网 / 资料导入边界。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, ClassVar
+from typing import ClassVar, Literal
 
 from .base import SettingsView, setting_field
 
@@ -305,6 +305,10 @@ class RetrievalSettings(SettingsView):
     graph_entity_link_threshold: float = setting_field(0.82, ge=0.0, le=1.0)  # 实体名向量链接阈值
     graph_ppr_damping: float = setting_field(0.85, ge=0.1, le=0.99)
     graph_ppr_max_iter: int = setting_field(50, ge=1, le=500)
+    # 关系脉络块独立预算。2026-12-21 实测（339 评测查询，lore 图谱 63 条命中）：
+    # 1200 只容 20/63 条命中渲染满 3 块（`graph_max_chunks=3`），1600→50、2000→55、
+    # 2200→63（全装下）。默认值保持 1200 不改（避免改变未显式配置的环境），
+    # 本机 .env 已设 2200；见 docs/refactor-2026/RAG结构与注入逻辑审查_20261221.md。
     graph_context_max_chars: int = setting_field(1200, ge=0, le=20000)  # 关系脉络块独立预算
     # 离线抽取并发
     graph_extract_batch: int = setting_field(8, ge=1, le=64, deprecated='零读者(src)：仅 scripts/build_graph.py 读。脚本仍依赖，暂不能删；新代码不要再读。')
@@ -320,7 +324,10 @@ class RetrievalSettings(SettingsView):
     compendium_enabled: bool = False
     compendium_dir: str = "./data/compendium_rag"  # 已构建库目录（graph.json/chunks.json/*.npz）
     # 单块原文均 ~918 字（实测 3695 块），沿用 graph_max_chunks=3 会因预算只装下 1 块，
-    # 故条数与预算各自独立：3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
+    # 故条数与预算各自独立：旧估算 3 块 × ~918 = ~2754，预算取 2800 刚好装完不截断。
+    # ⚠ 2026-12-21 实测（增量后 5280 块）：均长 935、中位 1102、max 1637；三块总长
+    # p50=3164 / p90=3579 / max=3832 → 2800 只装得下 20.7% 查询的 3 块（267/338 丢第 3 块），
+    # 3600 容 91.4%，4000 容 100%。默认值保持 2800（零回归），本机 .env 已设 3600。
     compendium_max_chunks: int = setting_field(3, ge=0, le=20)
     compendium_context_max_chars: int = setting_field(2800, ge=0, le=20000)
     # ---- 知识通道调度（各通道的统一超时预算）----

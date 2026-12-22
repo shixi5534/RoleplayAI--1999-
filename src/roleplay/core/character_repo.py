@@ -4,7 +4,6 @@
 导致 LLM 一直用默认「乐于助人的私人助手」提示词，无名者的人设从未注入。
 现在：请求无卡 → 使用此处加载的内置角色卡（位于 assets/characters/）。
 """
-from functools import lru_cache
 from pathlib import Path
 
 from ..models.character import CharacterCard
@@ -34,8 +33,3 @@ class CharacterRepo:
     def card(self) -> CharacterCard | None:
         raw = self.card_json
         return CharacterCard.parse_raw_card(raw) if raw else None
-
-
-@lru_cache(maxsize=1)
-def get_default_character_repo() -> CharacterRepo:
-    return CharacterRepo()

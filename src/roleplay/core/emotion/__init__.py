@@ -12,11 +12,11 @@ from .mapping import Live2DEmotionMapper
 
 __all__ = [
     "EmotionPort",
+    "FallbackChainDetector",
     "KeywordEmotionDetector",
     "LLMEmotionDetector",
-    "LocalClassifierDetector",
-    "FallbackChainDetector",
-    "normalize_emotion_label",
-    "build_emotion_detector",
     "Live2DEmotionMapper",
+    "LocalClassifierDetector",
+    "build_emotion_detector",
+    "normalize_emotion_label",
 ]

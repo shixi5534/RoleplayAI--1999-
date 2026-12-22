@@ -175,6 +175,27 @@ class Settings:
     entity_link_top: int = field(default_factory=lambda: _env_int("CMPRAG_ENTITY_LINK_TOP", 6))
     seed_score_threshold: float = field(
         default_factory=lambda: _env_float("CMPRAG_SEED_SCORE_THRESHOLD", 0.34))
+    # ── 生产通路（roleplay 的 CompendiumSearcher）向量路 ──
+    # 这两个字段只服务 roleplay 侧适配层，本库自己的 CLI/评估走 `KnowledgeBase.retrieve`
+    # （它本来就有 qvec 通路，不受这里影响）。
+    # 为什么要有独立开关而不是"qvec is not None 就走向量"：拿一次查询嵌入要一次 HTTP
+    # 往返（热态命中 TTL 缓存、冷态 ~138ms），关掉时连这一次都不该发。
+    adapter_vector_enabled: bool = field(
+        default_factory=lambda: _env_bool("CMPRAG_ADAPTER_VECTOR_ENABLED", False))
+    # 向量通道取前几条进 RRF（与 retrieve(vector_top=30) 的默认一致）。
+    vector_top: int = field(default_factory=lambda: _env_int("CMPRAG_VECTOR_TOP", 30))
+    # 适配层的向量权重。**刻意与 `vector_weight` 分开**：`vector_weight` 是
+    # `KnowledgeBase.retrieve`（CLI/评估脚本）的权重，改它会让冻结的评测口径静默漂移
+    # （audit_common 只钉了 LEX_WEIGHT/RRF_K）。None = 回退到 `vector_weight`（=1.0 历史值）。
+    adapter_vector_weight: float | None = field(
+        default_factory=lambda: _env_opt_float("CMPRAG_ADAPTER_VECTOR_WEIGHT"))
+    # 适配层的词面（BM25 变体）权重，同样与共享 `lex_weight` 分开（理由同上）。
+    # None = 回退到 `lex_weight`（默认 0.0 ⇒ 不启用词面通道）。
+    adapter_lex_weight: float | None = field(
+        default_factory=lambda: _env_opt_float("CMPRAG_ADAPTER_LEX_WEIGHT"))
+    # 适配层的 RRF 排名折扣 k，与共享 `rrf_k` 分开（同上）。None = 回退到 `rrf_k`。
+    adapter_rrf_k: int | None = field(
+        default_factory=lambda: _env_opt_int("CMPRAG_ADAPTER_RRF_K"))
     vector_weight: float = field(
         default_factory=lambda: _env_float("CMPRAG_VECTOR_WEIGHT", 1.0))
     graph_weight: float = field(

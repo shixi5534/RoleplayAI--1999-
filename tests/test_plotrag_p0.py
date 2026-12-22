@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """P0-1（C4 弱证豁免）与 M-9（手工边重放对账）的回归测试。
 
 被锁住的行为
@@ -29,7 +28,7 @@ import pytest
 # 该目录默认不在 sys.path 上——与 scripts/build_plot_graph.py 里的处理保持一致。
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from roleplay.core.knowledge.graph_ppr import (  # noqa: E402
+from roleplay.core.knowledge.graph_ppr import (
     WEAK_EVIDENCE_MIN,
     build_adjacency,
     filter_edges,
@@ -388,6 +387,7 @@ class TestManualEdgeReplay:
     def test_manual_source_matches_config_default(self):
         """数据侧规范标记必须与配置默认值一致——两者不一致 = 豁免静默失效。"""
         import apply_manual_edges as m9
+
         from roleplay.config import get_settings
         s = get_settings()
         assert m9.MANUAL_SOURCE in parse_exempt_sources(s.plot_weak_exempt_sources)
