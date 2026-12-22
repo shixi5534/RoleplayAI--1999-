@@ -5,6 +5,7 @@ import { Stage, type InteractPayload } from "./components/Stage";
 import { ChatPanel } from "./components/ChatPanel";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { DrawerCrashScreen, ErrorBoundary } from "./components/ErrorBoundary";
 import { SceneCursor } from "./components/SceneCursor";
 import type { Live2DHandle } from "./components/Live2DStage";
 
@@ -78,11 +79,9 @@ import {
   saveSessions,
 } from "./lib/storage";
 import {
-  clockTime,
   deriveTitle,
   newId,
   plainText,
-  primaryName,
   sessionToMarkdown,
 } from "./lib/utils";
 import { createFrameCoalescer } from "./lib/frame-coalescer";
@@ -165,6 +164,8 @@ export default function App() {
   const [bootError, setBootError] = useState("");
   const [serverOnline, setServerOnline] = useState(true);
   const [drawer, setDrawer] = useState<DrawerName>(null);
+  // 「这个面板没能打开」回退里的「再试一次」：递增它会让抽屉的错误边界清掉错误并重挂。
+  const [drawerRetry, setDrawerRetry] = useState(0);
   // 舞台造型（三套 Live2D / 三只 Spine 小人）与当前造型上报的真实能力（神情/动作清单）。
   const [look, setLook] = useState<StageLook>(() => loadLook());
   const [capabilities, setCapabilities] = useState<StageCapabilities | null>(null);
@@ -186,10 +187,12 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef("");
+  /** 朗读的运行号与在途请求：停止时递增 / 中止，合成完成后才回来的音频据此丢弃。 */
+  const speechRunRef = useRef(0);
+  const speechAbortRef = useRef<AbortController | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordStreamRef = useRef<MediaStream | null>(null);
-  const speakingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
   const activeSessionRef = useRef<Session | undefined>(undefined);
@@ -225,10 +228,13 @@ export default function App() {
   }, []);
 
   const stopSpeech = useCallback(() => {
-    if (speakingTimerRef.current) {
-      clearTimeout(speakingTimerRef.current);
-      speakingTimerRef.current = null;
-    }
+    // Invalidate any in-flight synthesis first: its continuation checks the run
+    // id after every await, so audio that finishes generating after the visitor
+    // pressed stop is never played, and the pending request is aborted at the
+    // source instead of being left to complete.
+    speechRunRef.current += 1;
+    speechAbortRef.current?.abort();
+    speechAbortRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -283,7 +289,13 @@ export default function App() {
         stopSpeech();
         return;
       }
+      // stopSpeech() bumps the run id; capturing it *after* that call gives this
+      // run its own id, and every continuation below compares against it.
       stopSpeech();
+      const runId = speechRunRef.current;
+      const controller = new AbortController();
+      speechAbortRef.current = controller;
+      const isCurrent = () => runId === speechRunRef.current;
       setSpeaking(true);
       const caps = voiceCapsRef.current;
       const voice = preferencesRef.current.voice;
@@ -291,28 +303,33 @@ export default function App() {
       let playbackBlocked = false;
       let lastError: unknown = null;
 
-      const playBlob = async (blob: Blob): Promise<"played" | "blocked"> => {
-        if (!preferencesRef.current.muted) {
-          const url = URL.createObjectURL(blob);
-          audioUrlRef.current = url;
-          const audio = new Audio(url);
-          audioRef.current = audio;
-          audio.onended = () => stopSpeech();
-          audio.onerror = () => {
-            stopSpeech();
-            notify("音频已生成，但浏览器没有成功播放", "error");
-          };
-          try {
-            await audio.play();
-            return "played";
-          } catch {
-            stopSpeech();
-            notify("请先点一下页面，让浏览器允许播放声音", "info");
-            return "blocked";
-          }
+      const playBlob = async (blob: Blob): Promise<"played" | "blocked" | "stopped"> => {
+        if (!isCurrent()) return "stopped";
+        if (preferencesRef.current.muted) {
+          stopSpeech();
+          return "blocked";
         }
-        stopSpeech();
-        return "blocked";
+        const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => stopSpeech();
+        audio.onerror = () => {
+          if (!isCurrent()) return;
+          stopSpeech();
+          notify("音频已生成，但浏览器没有成功播放", "error");
+        };
+        try {
+          await audio.play();
+          return "played";
+        } catch {
+          // play() rejects when pause() interrupted it — the visitor stopped
+          // playback, which is not an autoplay problem.
+          if (!isCurrent()) return "stopped";
+          stopSpeech();
+          notify("请先点一下页面，让浏览器允许播放声音", "info");
+          return "blocked";
+        }
       };
 
       // Skip a known-offline local Audio8 service instead of making the user
@@ -326,11 +343,15 @@ export default function App() {
             characterId: activeCharacterRef.current ?? undefined,
             voiceId: caps?.runtime.engine === "edge" ? voice.edgeVoice : undefined,
             speed: voice.speed,
+            signal: controller.signal,
           });
+          if (!isCurrent()) return;
           const state = await playBlob(blob);
+          if (state === "stopped" || !isCurrent()) return;
           if (state === "played") played = true;
           else playbackBlocked = true;
         } catch (reason) {
+          if (!isCurrent()) return;
           lastError = reason;
         }
       }
@@ -350,11 +371,15 @@ export default function App() {
             characterId: activeCharacterRef.current ?? undefined,
             voiceId: edgeVoice,
             speed: voice.speed,
+            signal: controller.signal,
           });
+          if (!isCurrent()) return;
           const state = await playBlob(blob);
+          if (state === "stopped" || !isCurrent()) return;
           if (state === "played") played = true;
           else playbackBlocked = true;
         } catch (reason) {
+          if (!isCurrent()) return;
           lastError = reason;
         }
       }
@@ -413,28 +438,6 @@ export default function App() {
       setLlmConfigLoading(false);
     }
   }, [notify]);
-
-  const reloadCharacters = useCallback(async (): Promise<{
-    list: CharacterSummary[];
-    activeId: string | null;
-    newCard: CharacterCard | null;
-  }> => {
-    const result = await fetchCharacters();
-    setCharacters(result.characters);
-    let activeId = result.active_id;
-    if (!activeId && result.characters.length) activeId = result.characters[0].id;
-    let nextCard: CharacterCard | null = null;
-    if (activeId) {
-      try {
-        nextCard = (await fetchCharacter(activeId)).card;
-      } catch {
-        nextCard = null;
-      }
-    }
-    setActiveCharacterId(activeId);
-    setCard(nextCard);
-    return { list: result.characters, activeId, newCard: nextCard };
-  }, []);
 
   // Boot: load the active character, restore the last local session, then
   // reconcile it with the backend's durable conversation history.
@@ -794,7 +797,6 @@ export default function App() {
         }),
       );
       setInput("");
-      setUseWeb((value) => value);
       setBusy(true);
       setStageLine("");
       setEmotion("neutral");
@@ -860,7 +862,9 @@ export default function App() {
           },
           controller.signal,
         );
-        if (!outcome.userAborted && outcome.timedOut) {
+        // `receivedDone` wins over `timedOut`: a reply the server finished is
+        // complete even if the socket lingered afterwards.
+        if (!outcome.userAborted && outcome.timedOut && !outcome.receivedDone) {
           failure = "等待回复的时间有些久，这次先停在这里。可以再试一次。";
         } else if (!outcome.userAborted && !outcome.receivedDone && streamed.trim()) {
           failure = "回复似乎在传输中断了，已保留收到的部分。";
@@ -922,7 +926,6 @@ export default function App() {
       }
     },
     [
-      activeSessionId,
       busy,
       input,
       modelOverride,
@@ -1266,7 +1269,6 @@ export default function App() {
       <Stage
         l2dRef={l2dRef}
         character={activeSummary}
-        card={card}
         bubbleText={stageLine}
         emotion={emotion}
         speaking={speaking}
@@ -1297,7 +1299,6 @@ export default function App() {
         messages={messages}
         sessionId={activeSessionId}
         character={activeSummary}
-        card={card}
         isStreaming={busy}
         followUps={followUps}
         input={input}
@@ -1320,71 +1321,81 @@ export default function App() {
       />
 
       {drawer && (
-        <Suspense
-          fallback={
-            <div className="drawer-backdrop" role="presentation">
-              <div className="drawer-boot" role="status" aria-live="polite">
-                <LoaderCircle size={16} className="spin" /> 正在展开工坊…
-              </div>
-            </div>
-          }
+        <ErrorBoundary
+          resetKey={`${drawer}#${drawerRetry}`}
+          fallback={() => (
+            <DrawerCrashScreen
+              onRetry={() => setDrawerRetry((value) => value + 1)}
+              onClose={() => setDrawer(null)}
+            />
+          )}
         >
-          {drawer === "characters" && (
-            <CharacterDrawer
-              characters={characters}
-              activeId={activeCharacterId}
-              onChanged={handleCharacterChanged}
-              onNotify={notify}
-              onClose={closeDrawer}
-            />
-          )}
-          {drawer === "knowledge" && (
-            <KnowledgeDrawer
-              characterId={activeCharacterId}
-              characterName={card?.name ?? activeSummary?.name ?? "角色"}
-              onNotify={notify}
-              onClose={closeDrawer}
-            />
-          )}
-          {drawer === "model" && (
-            <ModelDrawer
-              config={llmConfig}
-              configLoading={llmConfigLoading}
-              override={modelOverride}
-              onApplyOverride={handleApplyOverride}
-              onConfigRefresh={async () => {
-                const config = await fetchLlmConfig();
-                setLlmConfig(config);
-              }}
-              onNotify={notify}
-              onClose={closeDrawer}
-            />
-          )}
-          {drawer === "voice" && (
-            <VoiceDrawer
-              preferences={preferences}
-              onPreferencesChange={setPreferences}
-              characterId={activeCharacterId}
-              onNotify={notify}
-              onCapabilitiesChange={handleVoiceCapabilities}
-              onClose={closeDrawer}
-            />
-          )}
-          {drawer === "settings" && (
-            <SettingsDrawer
-              preferences={preferences}
-              onPreferencesChange={setPreferences}
-              serverOnline={serverOnline}
-              onExportAll={handleExportAll}
-              onClearLocalData={handleClearLocalData}
-              onNotify={notify}
-              onClose={closeDrawer}
-            />
-          )}
-          {drawer === "looks" && (
-            <LooksDrawer look={look} onApply={handleApplyLook} onClose={closeDrawer} />
-          )}
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="drawer-backdrop" role="presentation">
+                <div className="drawer-boot" role="status" aria-live="polite">
+                  <LoaderCircle size={16} className="spin" /> 正在展开工坊…
+                </div>
+              </div>
+            }
+          >
+            {drawer === "characters" && (
+              <CharacterDrawer
+                characters={characters}
+                activeId={activeCharacterId}
+                onChanged={handleCharacterChanged}
+                onNotify={notify}
+                onClose={closeDrawer}
+              />
+            )}
+            {drawer === "knowledge" && (
+              <KnowledgeDrawer
+                characterId={activeCharacterId}
+                characterName={card?.name ?? activeSummary?.name ?? "角色"}
+                onNotify={notify}
+                onClose={closeDrawer}
+              />
+            )}
+            {drawer === "model" && (
+              <ModelDrawer
+                config={llmConfig}
+                configLoading={llmConfigLoading}
+                override={modelOverride}
+                onApplyOverride={handleApplyOverride}
+                onConfigRefresh={async () => {
+                  const config = await fetchLlmConfig();
+                  setLlmConfig(config);
+                }}
+                onNotify={notify}
+                onClose={closeDrawer}
+              />
+            )}
+            {drawer === "voice" && (
+              <VoiceDrawer
+                preferences={preferences}
+                onPreferencesChange={setPreferences}
+                characterId={activeCharacterId}
+                onNotify={notify}
+                onCapabilitiesChange={handleVoiceCapabilities}
+                onClose={closeDrawer}
+              />
+            )}
+            {drawer === "settings" && (
+              <SettingsDrawer
+                preferences={preferences}
+                onPreferencesChange={setPreferences}
+                serverOnline={serverOnline}
+                onExportAll={handleExportAll}
+                onClearLocalData={handleClearLocalData}
+                onNotify={notify}
+                onClose={closeDrawer}
+              />
+            )}
+            {drawer === "looks" && (
+              <LooksDrawer look={look} onApply={handleApplyLook} onClose={closeDrawer} />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {confirmDialog && (

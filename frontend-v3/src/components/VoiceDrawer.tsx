@@ -12,7 +12,6 @@ import {
   Play,
   Radio,
   RefreshCw,
-  SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,

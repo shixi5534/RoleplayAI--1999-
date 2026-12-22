@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowUp,
   ArrowUpRight,
-  AudioLines,
   Check,
   CloudRain,
   Coffee,
@@ -20,8 +19,8 @@ import {
   Volume2,
   WandSparkles,
 } from "lucide-react";
-import type { CharacterCard, CharacterSummary, Message } from "../types";
-import { clockTime, emotionLabel } from "../lib/utils";
+import type { CharacterSummary, Message } from "../types";
+import { clockTime, emotionLabel, primaryName } from "../lib/utils";
 import { Markdown } from "./Markdown";
 
 interface Props {
@@ -29,7 +28,6 @@ interface Props {
   /** Active conversation id — used to reset the scroll position per session. */
   sessionId: string;
   character: CharacterSummary | null;
-  card: CharacterCard | null;
   isStreaming: boolean;
   followUps: string[];
   input: string;
@@ -72,33 +70,10 @@ const SUGGESTIONS = [
   },
 ];
 
-const EMOTION_LABEL_OVERRIDE: Record<string, string> = {
-  happy: "愉悦",
-  sad: "难过",
-  angry: "生气",
-  anxious: "不安",
-  surprise: "讶异",
-  fear: "不安",
-  neutral: "平静",
-  love: "心动",
-  grateful: "感激",
-  excited: "雀跃",
-  disappointed: "失落",
-  lonely: "孤单",
-  embarrassed: "局促",
-  confused: "困惑",
-  sleepy: "困倦",
-};
-
-function heroName(character: CharacterSummary | null): string {
-  return character?.name.split(/[（(]/)[0]?.trim() || "无名者";
-}
-
 const MessageRecord = memo(function MessageRecord({
   message,
   characterName,
   isLast,
-  isStreaming,
   onRetry,
   onSpeak,
   onNotify,
@@ -106,14 +81,12 @@ const MessageRecord = memo(function MessageRecord({
   message: Message;
   characterName: string;
   isLast: boolean;
-  isStreaming: boolean;
   onRetry: (message: Message) => void;
   onSpeak: (text: string, message?: Message) => void;
   onNotify: (message: string, tone?: "info" | "success" | "error") => void;
 }) {
   const [copied, setCopied] = useState(false);
   const pending = !!message.pending;
-  const isAssistant = message.role === "assistant";
 
   const copy = async () => {
     try {
@@ -149,9 +122,7 @@ const MessageRecord = memo(function MessageRecord({
         <div className="assistant-meta">
           <span className="assistant-name">{characterName}</span>
           {message.emotion && !pending && !message.greeting && (
-            <span className={`emotion-tag emotion-${message.emotion}`}>
-              {EMOTION_LABEL_OVERRIDE[message.emotion] ?? emotionLabel(message.emotion)}
-            </span>
+            <span className={`emotion-tag emotion-${message.emotion}`}>{emotionLabel(message.emotion)}</span>
           )}
           <time>{clockTime(message.createdAt)}</time>
         </div>
@@ -198,7 +169,6 @@ const MessageRecord = memo(function MessageRecord({
               onClick={() => onSpeak(message.content, message)}
               title="朗读这段话"
               aria-label="朗读这段话"
-              disabled={isStreaming && pending}
             >
               <Volume2 size={14} />
               <span>朗读</span>
@@ -214,7 +184,6 @@ export function ChatPanel({
   messages,
   sessionId,
   character,
-  card,
   isStreaming,
   followUps,
   input,
@@ -252,7 +221,7 @@ export function ChatPanel({
     (message: string, tone?: "info" | "success" | "error") => handlersRef.current.onNotify(message, tone),
     [],
   );
-  const name = heroName(character);
+  const name = character ? primaryName(character.name) || "无名者" : "无名者";
   const hasUserMessage = messages.some((message) => message.role === "user");
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const isEmpty = messages.length === 0;
@@ -386,13 +355,12 @@ export function ChatPanel({
         )}
 
         <div className="message-stack">
-          {messages.map((message, index) => (
+          {messages.map((message) => (
             <MessageRecord
               key={message.id}
               message={message}
               characterName={name}
               isLast={message.id === lastAssistantId}
-              isStreaming={isStreaming && !!message.pending}
               onRetry={stableRetry}
               onSpeak={stableSpeak}
               onNotify={stableNotify}
@@ -435,8 +403,8 @@ export function ChatPanel({
               <WandSparkles size={13} /> 顺着话头
             </span>
             <div className="followup-list">
-              {followUps.slice(0, 4).map((text) => (
-                <button key={text} type="button" onClick={() => onSend(text)}>
+              {followUps.slice(0, 4).map((text, index) => (
+                <button key={`${index}-${text}`} type="button" onClick={() => onSend(text)}>
                   {text}
                   <ArrowUpRight size={13} />
                 </button>

@@ -16,7 +16,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import type { CharacterCard, CharacterSummary } from "../types";
+import type { CharacterSummary } from "../types";
 import { emotionLabel, primaryName, secondaryName } from "../lib/utils";
 import {
   SPINE_EMOTION_VIEWS,
@@ -25,7 +25,6 @@ import {
   buildSpineMotionViews,
   findLive2DModel,
   findSpineModel,
-  lookName,
   type StageCapabilities,
   type StageLook,
 } from "../lib/model-catalog";
@@ -41,7 +40,6 @@ export interface InteractPayload {
 
 interface Props {
   character: CharacterSummary | null;
-  card: CharacterCard | null;
   bubbleText: string;
   emotion: string;
   speaking: boolean;
@@ -86,7 +84,6 @@ const STARS = Array.from({ length: 46 }, (_, index) => {
 
 export function Stage({
   character,
-  card,
   bubbleText,
   emotion,
   speaking,

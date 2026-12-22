@@ -37,8 +37,21 @@ export const DEFAULT_LLM_STATE = {
   provider: "ollama",
   model: "",
   base_url: "",
+  // 审查 P1-2：**浏览器不再保存 api_key**。后端 /api/llm/config（切换）已把 key
+  // 写进本机 .env，浏览器这份副本只在「网页配置与全局不同」时才需要——而那正好
+  // 是本项要消除的行为。字段保留为空串仅为兼容存量配置与表单回填逻辑。
   api_key: "",
+  // 仅用于展示的掩码（如 sk-****abcd）：不含明文，泄露也拿不到可用 key。
+  key_masked: "",
 };
+
+/** 生成展示用掩码：保留前 3 位与后 4 位，中间固定星号。 */
+export function maskKey(key) {
+  const s = String(key || "");
+  if (!s) return "";
+  if (s.length <= 7) return "****";
+  return s.slice(0, 3) + "****" + s.slice(-4);
+}
 
 /**
  * 存量配置清洗。
@@ -49,14 +62,26 @@ export const DEFAULT_LLM_STATE = {
  * 一律视为未配置（走全局），并且**立刻回写干净值**——否则每次刷新都要重新
  * 清洗一遍，未来逻辑变更后坏值还会重新生效。
  *
+ * 审查 P1-2 补充：任何存量记录里残留的 api_key **一律剥掉**（迁移到纯掩码）。
+ * 旧版本把 key 明文存在 localStorage 里，现在必须就地清除，否则修了代码
+ * 老用户的 key 还留在浏览器里。
+ *
  * @returns {{state: object, wasCleaned: boolean}}
  */
 export function sanitizeState(raw, defaults = DEFAULT_LLM_STATE) {
   const st = Object.assign({}, defaults, raw || {});
-  if (st.configured && st.provider !== "ollama" && !st.api_key) {
+  let wasCleaned = false;
+  // ① 清掉明文 key：迁移到 key_masked 展示
+  if (st.api_key) {
+    st.key_masked = maskKey(st.api_key);
+    st.api_key = "";
+    wasCleaned = true;
+  }
+  // ② 云端无 key（且没有已保存掩码）视为坏配置
+  if (st.configured && st.provider !== "ollama" && !st.key_masked) {
     return { state: Object.assign({}, defaults), wasCleaned: true };
   }
-  return { state: st, wasCleaned: false };
+  return { state: st, wasCleaned };
 }
 
 export function loadState() {
@@ -133,11 +158,13 @@ export function displayName(state, serverConfig) {
 /**
  * 生成聊天请求的 llm 覆盖字段。
  *  - 未配置过 → null（走全局配置，零开销）。
- *  - 与全局完全一致（provider/model/base_url 均同、无 api_key）→ null（复用全局实例）。
- *  - 否则返回 { provider, model, base_url?, api_key? }，后端按请求级 override 构建一次性客户端。
+ *  - 与全局完全一致（provider/model/base_url 均同）→ null（复用全局实例）。
+ *  - 否则返回 { provider, model, base_url? }，后端按请求级 override 构建客户端。
  *
- * 注意 `!state.api_key` 这个条件：只要用户填了 key 就必须走 override，
- * 因为带 key 的客户端与全局实例不是同一个对象。
+ * 审查 P1-2：**不再输出 api_key**。key 由后端 `/api/llm/config`（切换）写入本机
+ * `.env`，全局实例自然带上；浏览器持有副本只会扩大泄露面（当前虽无 XSS 注入点，
+ * 但后端 CSP 的 script-src 带 'unsafe-eval'，一旦某处出现注入 key 直接可读），
+ * 并且每次带 override 会绕过全局实例，让「切换热重载不生效」更难被发现。
  */
 export function buildOverride(state, serverConfig) {
   if (!state.configured || !state.model) return null;
@@ -145,25 +172,28 @@ export function buildOverride(state, serverConfig) {
     (serverConfig && serverConfig.base_url) ||
     DEFAULT_BASE_URLS[(serverConfig && serverConfig.provider) || ""] || "";
   const effectiveUserBase = state.base_url || DEFAULT_BASE_URLS[state.provider] || "";
-  const sameAsGlobal =
+  // 与全局一致就连 override 都不发（含「只填了 key」的情形——现在也没有 key 可填了）
+  if (
     serverConfig &&
     state.provider === serverConfig.provider &&
     state.model === serverConfig.model &&
-    effectiveUserBase === effectiveServerBase &&
-    !state.api_key;
-  if (sameAsGlobal) return null;
+    effectiveUserBase === effectiveServerBase
+  ) {
+    return null;
+  }
   const o = { provider: state.provider, model: state.model };
   if (effectiveUserBase) o.base_url = effectiveUserBase;
-  if (state.api_key) o.api_key = state.api_key;
   return o;
 }
 
 /** 保存前的表单校验。返回 null 表示通过，否则返回要提示的文案。 */
 export function validateForm(form) {
   if (!form.model) return "请选择模型";
-  // 纯空格的 key 视为未填写
-  if (form.provider !== "ollama" && !String(form.api_key || "").trim()) {
-    return "云端需填写 API Key";
+  // 审查 P1-2：云端不再要求前端持有 key（后端 .env 已有）。
+  // 只在「用户明确要换 key」时校验格式：留空表示不修改。
+  const key = String(form.api_key || "").trim();
+  if (key && form.provider !== "ollama" && key.length < 8) {
+    return "API Key 看起来不完整";
   }
   return null;
 }

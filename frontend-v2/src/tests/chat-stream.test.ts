@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { streamChat } from "../services/chat-stream";
+import { streamChat, TOTAL_TIMEOUT_MS } from "../services/chat-stream";
 import type { ChatStreamEvent } from "../types/api";
 import { sseResponse } from "./helpers";
 
@@ -55,7 +55,9 @@ describe("streamChat", () => {
     await expect(pending).resolves.toMatchObject({ stopReason: "idle" });
   });
 
-  it("aborts after 120 seconds even while heartbeat bytes keep arriving", async () => {
+  it("does NOT abort at 120s while heartbeat bytes keep arriving (审查 P1-3)", async () => {
+    // 旧行为：120 秒整次超时会把本地小模型的长回复拦腰截断。
+    // 新行为：只要还有数据就继续等；真正的保护是 60s 空闲超时。
     vi.useFakeTimers();
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_url, init) => Promise.resolve(new Response(
       new ReadableStream<Uint8Array>({
@@ -69,7 +71,15 @@ describe("streamChat", () => {
       }),
     )));
     const pending = streamChat(request, { fetchImpl });
-    await vi.advanceTimersByTimeAsync(120_000);
+    let settled = false;
+    void pending.then(() => { settled = true; });
+
+    // 跨过旧的 120s 阈值：不应中断
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(settled).toBe(false);
+
+    // 继续到新的兜底阈值（10 分钟）才以 total 结束
+    await vi.advanceTimersByTimeAsync(TOTAL_TIMEOUT_MS - 180_000);
     await expect(pending).resolves.toMatchObject({ stopReason: "total" });
   });
 

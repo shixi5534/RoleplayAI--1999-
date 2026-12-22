@@ -230,11 +230,14 @@ function populateProviders() {
   }
   providerSel.value = state.provider;
   onProviderChange(false);
-  // 回填已保存的 api_key：仅当当前 provider 与已配置的 provider 相同时，
-  // 避免切到其它 provider 时把旧 key 残留进新表单。只读回填，不触发事件。
+  // 审查 P1-2：浏览器不再持有明文 key，输入框只显示掩码占位。
+  // 留空 = 不修改（后端 .env 里已有 key）。
   if (apiKeyInput) {
-    apiKeyInput.value =
-      state.configured && state.provider === providerSel.value ? state.api_key : "";
+    apiKeyInput.value = "";
+    apiKeyInput.type = "password";
+    if (state.configured && state.provider === providerSel.value && state.key_masked) {
+      apiKeyInput.placeholder = state.key_masked + "（留空表示不修改）";
+    }
   }
 }
 
@@ -251,13 +254,14 @@ async function onProviderChange(autoFetchModels) {
   if (!baseUrlInput.dataset.touched) baseUrlInput.value = presetBase;
 
   apiKeyInput.placeholder =
-    provider === "ollama" ? "本地 Ollama 可留空" : "sk-…（云端必填）";
-  // key 只在切回「已配置的同一 provider」时回填，否则清空，
-  // 防止 A provider 的 key 被带到 B provider 表单里，保存时串 key。
-  if (apiKeyInput && state.configured && state.provider === provider) {
-    apiKeyInput.value = state.api_key;
-  } else if (apiKeyInput) {
+    provider === "ollama" ? "本地 Ollama 可留空" : "sk-…（留空表示沿用后端已保存的 key）";
+  // 审查 P1-2：不回填明文 key。只在该 provider 有已保存掩码时用占位提示。
+  if (apiKeyInput) {
     apiKeyInput.value = "";
+    apiKeyInput.type = "password";
+    if (state.configured && state.provider === provider && state.key_masked) {
+      apiKeyInput.placeholder = state.key_masked + "（留空表示不修改）";
+    }
   }
 
   const models = llmModel.modelsFor(provider, pulledModels, serverConfig);
@@ -409,14 +413,21 @@ async function saveConfig() {
   try {
     const data = await llmApi.switchModel(form);
     if (data && data.ok) {
+      // 审查 P1-2：**不把 key 写进 localStorage**，只留展示用掩码。
+      // key 已由后端写入本机 .env，浏览器无需副本；聊天请求也不再带 api_key。
       state = Object.assign({}, state, {
         configured: true,
         provider: form.provider,
         model: form.model,
         base_url: form.base_url,
-        api_key: form.api_key, // 浏览器副本；后端同时写入本机 .env（重启不丢）
+        api_key: "",
+        key_masked: form.api_key
+          ? llmModel.maskKey(form.api_key)
+          : state.key_masked || "",
       });
       llmModel.saveState(state);
+      // 清空输入框：明文 key 不再停留在 DOM 里
+      if (apiKeyInput) apiKeyInput.value = "";
       close();
       emitChanged();
       toast("🤖", "已切换模型（全局+QQ生效）", getDisplayName());

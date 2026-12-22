@@ -1,4 +1,4 @@
-import type { Message, Session } from "../types";
+import type { Session } from "../types";
 
 export function newId(prefix = "m"): string {
   try {
@@ -8,17 +8,31 @@ export function newId(prefix = "m"): string {
   }
 }
 
-export function extractMotions(text: string): { clean: string; motions: string[] } {
+/** 内联动作指令：`{动作: 微笑}` / `{action: nod}`。限定单行、以 `}` 结束。 */
+export const MOTION_DIRECTIVE = /\{[ \t]*(?:动作|action|Action)[ \t]*[:：][ \t]*([^}\n]*?)[ \t]*\}/g;
+
+/**
+ * 去掉内联动作指令，其余字符**原样保留**（包括空白）。
+ *
+ * 流式渲染只能做这一步：分片之间的空白是有意义的（英文词间空格、代码缩进），
+ * 逐片压缩空白会把它们吃掉——2026-12-19 之前的实现就是这么损坏英文回复与代码块的。
+ */
+export function stripMotionDirectives(text: string): { clean: string; motions: string[] } {
   const motions: string[] = [];
-  const clean = text
-    .replace(/\{[ \t]*(?:动作|action|Action)[ \t]*[:：][ \t]*([^}]+?)[ \t]*\}/g, (_, name: string) => {
-      const motion = name.trim();
-      if (motion) motions.push(motion);
-      return "";
-    })
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/^[ \t]+|[ \t]+$/g, "");
+  const clean = text.replace(MOTION_DIRECTIVE, (_match, name: string) => {
+    const motion = name.trim();
+    if (motion) motions.push(motion);
+    return "";
+  });
   return { clean, motions };
+}
+
+/**
+ * 把连续空白压成一个空格并去掉首尾空白。只用于朗读、导出这类「整段成文」的场合；
+ * **不要**对流式分片调用。
+ */
+function collapseWhitespace(text: string): string {
+  return text.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+|[ \t]+$/g, "");
 }
 
 const EMOTION_CN: Record<string, string> = {
@@ -99,8 +113,8 @@ export function formatDate(timestamp: number): string {
 
 /** Remove formatting that should not be read aloud or exported as plain prose. */
 export function plainText(markdown: string): string {
-  return extractMotions(markdown)
-    .clean.replace(/```[\s\S]*?```/g, "（代码块）")
+  return collapseWhitespace(stripMotionDirectives(markdown).clean)
+    .replace(/```[\s\S]*?```/g, "（代码块）")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_`>#~]/g, "")

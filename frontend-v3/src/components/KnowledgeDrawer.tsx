@@ -68,6 +68,8 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
   const [tab, setTab] = useState<Tab>("library");
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [channels, setChannels] = useState<KnowledgeChannel[]>([]);
+  // 通道元信息的首次加载中：此时 channels 还是空数组，不能当成「读不到配置」来报错。
+  const [metaLoading, setMetaLoading] = useState(true);
   const [activeChannels, setActiveChannels] = useState<string[]>([]);
   const [savingChannel, setSavingChannel] = useState("");
   const [namespace, setNamespace] = useState<string>(
@@ -96,6 +98,10 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
     stored: number;
     sources: Array<Record<string, unknown>>;
   } | null>(null);
+  // 上传可能持续数秒；期间用户可以切换书库，所以回填列表时要读「此刻」的书库，
+  // 而不是 handleFiles 被调用那一刻闭包里的。
+  const namespaceRef = useRef(namespace);
+  namespaceRef.current = namespace;
   // ── Race guards ────────────────────────────────────────────
   // Every list/preview load gets a monotonic id; a response is applied only if
   // it still belongs to the latest request (fast namespace switching, double
@@ -150,6 +156,7 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
   }, [onNotify]);
 
   const refreshMeta = useCallback(async () => {
+    setMetaLoading(true);
     try {
       const [stats, channelData] = await Promise.all([fetchKnowledgeStats(), fetchChannels()]);
       setCounts(stats.counts);
@@ -157,6 +164,8 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
       setActiveChannels(channelData.active);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "读取知识库状态失败", "error");
+    } finally {
+      setMetaLoading(false);
     }
   }, [onNotify]);
 
@@ -202,6 +211,8 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
   const handleFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (!files.length || uploading) return;
+    // 文件进入的是用户放下它时选中的书库；列表则按刷新那一刻的书库重载。
+    const uploadNs = namespaceRef.current;
     for (const file of files) {
       if (file.size > 64 * 1024 * 1024) {
         onNotify(`${file.name} 超过 64 MB 上限`, "error");
@@ -209,9 +220,9 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
       }
       setUploading(true);
       try {
-        const result = await uploadDocument(file, namespace);
+        const result = await uploadDocument(file, uploadNs);
         onNotify(`《${result.title}》已收入资料馆，共 ${result.stored} 个片段`, "success");
-        await Promise.all([loadDocuments(namespace), refreshMeta()]);
+        await Promise.all([loadDocuments(namespaceRef.current), refreshMeta()]);
       } catch (error) {
         onNotify(error instanceof Error ? error.message : `《${file.name}》上传失败`, "error");
       } finally {
@@ -436,7 +447,7 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
                   </button>
                 );
               })}
-              {channels.length === 0 && (
+              {channels.length === 0 && !metaLoading && (
                 <div className="inline-empty">
                   <Database size={17} /> 暂时读不到通道配置，稍后刷新页面再试
                 </div>
@@ -452,7 +463,7 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
               </div>
               <label className="namespace-select">
                 <span>查看书库</span>
-                <select value={namespace} onChange={(event) => setNamespace(event.target.value)}>
+                <select value={namespace} disabled={uploading} onChange={(event) => setNamespace(event.target.value)}>
                   {nsOptions.map((ns) => (
                     <option key={ns} value={ns}>
                       {nsLabel(ns)} · {counts[ns] ?? 0}
@@ -702,12 +713,16 @@ export function KnowledgeDrawer({ characterId, characterName, onNotify, onClose 
               </div>
               <div className="source-list">
                 {webResult.sources.map((source, index) => {
-                  const url =
+                  const rawUrl =
                     typeof source.url === "string"
                       ? source.url
                       : typeof source.href === "string"
                         ? source.href
                         : "";
+                  // Only http(s) becomes a link. These URLs come from a third-party
+                  // search provider; any other scheme (`javascript:` included) is
+                  // shown as plain text and never put into an href.
+                  const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
                   const title =
                     typeof source.title === "string"
                       ? source.title

@@ -314,51 +314,46 @@
   <!-- 语音设置面板由 voice.js 动态创建并注入 body -->
 
   <!-- Live2D 运行时:必须按此顺序加载(cubismcore → pixi → live2d-display) -->
-  <script src="./assets/lib/live2dcubismcore.min.js?v=7"></script>
-  <script src="./assets/lib/pixi.min.js?v=7"></script>
-  <script src="./assets/lib/pixi-live2d-display-cubism4.min.js?v=7"></script>
-  <script src="./js/rain.js?v=1"></script>
+  <script defer src="./assets/lib/live2dcubismcore.min.js?v=7"></script>
+  <script defer src="./assets/lib/pixi.min.js?v=7"></script>
+  <script defer src="./assets/lib/pixi-live2d-display-cubism4.min.js?v=7"></script>
+  <script defer src="./js/rain.js?v=1"></script>
   <!-- 画布装饰层：白炽灯 + 飞蛾（纯装饰,失败静默,prefers-reduced-motion 时画静帧） -->
-  <script src="./js/canvas-fx.js?v=6"></script>
-  <script src="./js/live2d.js?v=12"></script>
+  <script defer src="./js/canvas-fx.js?v=6"></script>
+  <script defer src="./js/live2d.js?v=12"></script>
   <!-- 语音域（录音 STT / 合成 TTS / 方案切换）：模块化后走 domains/voice/index.js。
        它同时把事件总线挂到 window.RoleplayEvents，供经典脚本订阅（见下）。 -->
   <script type="module" src="./js/domains/voice/index.js?v=9"></script>
   <!-- 语音→宠物 适配器（经典脚本）：订阅 voice:stt-result 后调用 RoleplayPet.onVoiceInput，
        复现原 voice.js 里那句直接调用。必须排在语音模块之后。 -->
-  <script src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>
+  <script defer src="./js/domains/voice/pet-voice-bridge.js?v=1"></script>
   <!-- 模型切换(本地 Ollama ↔ 云端):在 chat.js 之前加载,chat.js 依赖 window.RoleplayLLM。
        v?=3 → 模块化后走 domains/llm/index.js（ES module，浏览器原生，无需构建）。
        仍保留全局 window.RoleplayLLM 门面，经典脚本 chat.js 照旧可用。 -->
   <script type="module" src="./js/domains/llm/index.js?v=4"></script>
   <!-- Live2D 引导脚本(独立文件以符合 CSP script-src 'self',禁止内联脚本) -->
-  <script src="./js/live2d-bootstrap.js?v=8"></script>
+  <script defer src="./js/live2d-bootstrap.js?v=8"></script>
   <!-- P3：桌面宠物共享动作库/意图事件（Web 聊天页与 pet.html 同源复用） -->
-  <script src="./shared/pet-core.js?v=1"></script>
-  <script src="./js/pet-voice.js?v=6"></script>
-  <script src="./js/pet-subtitle.js?v=5"></script>
+  <script defer src="./shared/pet-core.js?v=1"></script>
+  <script defer src="./js/pet-voice.js?v=6"></script>
+  <script defer src="./js/pet-subtitle.js?v=5"></script>
   <!-- 群飞粒子(murmuration)：必须是两个 UMD 构建 + 桥接，且全部在 chat.js 之前。
        顺序不能换：directive 负责把不可信指令解析成安全 Timeline，
        murmuration 负责渲染，桥接只做宿主策略。chat.js 里对
        window.RoleplayMurmur 做了存在性判断，所以这三个任一加载失败
        都只是「不播放动画」，不会打断聊天。 -->
-  <script src="./vendor/murmuration/murmuration.umd.min.js?v=1"></script>
-  <script src="./vendor/murmuration/directive.umd.min.js?v=1"></script>
-  <script src="./js/murmur-bridge.js?v=1"></script>
+  <script defer src="./vendor/murmuration/murmuration.umd.min.js?v=1"></script>
+  <script defer src="./vendor/murmuration/directive.umd.min.js?v=1"></script>
+  <script defer src="./js/murmur-bridge.js?v=1"></script>
   <script type="module" src="./js/domains/chat/index.js?v=13"></script>
   <!-- 声音中心弹层(顶栏「声音中心」按钮;独立外置文件以符合 CSP script-src 'self') -->
-  <script src="./js/voice-center.js?v=1"></script>
+  <script defer src="./js/voice-center.js?v=1"></script>
   <!-- 知识库管理弹层(独立外置文件以符合 CSP script-src 'self')
        v?=1 → 模块化后走 domains/knowledge/index.js -->
   <script type="module" src="./js/domains/knowledge/index.js?v=2"></script>
   <!-- 桌面宠物桥接(顶栏按钮:探测/唤起) -->
-  <script src="./js/desktop-pet.js?v=4"></script>
+  <script defer src="./js/desktop-pet.js?v=4"></script>
   <!-- 布局交互(分栏拖拽 / HUD 折叠 / 窄屏抽屉):独立外置文件以符合 CSP script-src 'self' -->
-  <script src="./js/layout.js?v=1"></script>
-  <!-- 粒子扩散最小验证(Gate 1)：Ctrl+Shift+D 触发。纯装饰,失败静默,
-       prefers-reduced-motion 时不播。不依赖 canvas-fx.js。
-       验证通过后再考虑接取色/聚合,否则应整体移除。详见
-       deliverables/PARTICLE_MORPH_PLAN_2026-10-24.md -->
-  <script src="./js/morph-test.js?v=1"></script>
+  <script defer src="./js/layout.js?v=1"></script>
 </body>
 </html>

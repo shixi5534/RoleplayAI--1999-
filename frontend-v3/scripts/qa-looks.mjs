@@ -69,10 +69,6 @@ async function openLooks() {
   await page.waitForSelector(".looks-stack", { timeout: 20_000 });
   await page.waitForTimeout(350);
 }
-async function closeLooks() {
-  await page.locator(".drawer-close").click();
-  await page.waitForSelector(".looks-stack", { state: "detached", timeout: 8000 });
-}
 async function pickLook(label) {
   await openLooks();
   await page.locator(".look-card", { hasText: label }).first().click();

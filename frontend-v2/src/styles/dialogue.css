@@ -4,10 +4,36 @@
 .speaker-line { width: 26px; height: 1px; background: var(--accent); }
 .user-record { justify-self: end; display: grid; gap: 5px; max-width: min(520px, 80%); margin: 0 0 10px auto; padding: 9px 14px; border-right: 1px solid var(--accent); background: linear-gradient(90deg, transparent, rgba(181, 88, 41, 0.08)); text-align: right; }
 .user-record span { color: var(--accent-bright); font-size: 9px; letter-spacing: 0.12em; }
-.user-record p { color: var(--paper); font: 12px/1.6 var(--font-serif); white-space: pre-wrap; overflow-wrap: anywhere; }
+.user-record p { color: var(--paper); font: 12px/1.6 var(--font-serif); white-space: pre-wrap; overflow-wrap: break-word; }
 .subtitle-box { position: relative; min-height: 112px; padding: 24px 30px 25px; border: 1px solid var(--line-strong); border-left: 2px solid var(--accent); background: linear-gradient(100deg, rgba(12, 10, 8, 0.92), rgba(24, 19, 15, 0.78)); backdrop-filter: blur(10px); clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); }
 .subtitle-notch { position: absolute; top: -1px; right: 0; width: 18px; height: 18px; border-left: 1px solid var(--line-strong); transform: rotate(-45deg); transform-origin: top right; }
-.subtitle-text { color: var(--paper-bright); font: clamp(18px, 1.6vw, 25px)/1.75 var(--font-serif); letter-spacing: 0.055em; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 英文字词间距修复（2026-12-09 实测）：
+   旧写法把 overflow-wrap 设为 anywhere，它会把**空格本身**也当成可断点，
+   并在断行处把它压成零宽，导致英文整段粘连：
+     "I'm not much for pep talks." → "I' mnotmuchforpeptalks."
+   中文没有词间空格，所以这个问题在中文场景完全看不出来，只在英文暴露。
+
+   改成 break-word：只在**长单词**确实放不下时才强制断字，
+   正常空格边界照常保留为可断点并保留宽度。
+   中文长句仍能换行（CJK 字符之间本来就允许断行），不损失原有效果。
+   守卫见 src/tests/english-word-spacing.test.ts。 */
+.subtitle-text { color: var(--paper-bright); font: clamp(18px, 1.6vw, 25px)/1.75 var(--font-serif); letter-spacing: 0.055em; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); white-space: pre-wrap; word-break: normal; overflow-wrap: break-word; }
+/* 拉丁文（英文等）正文：字距归零 + 换用西文衬线字体。
+ *
+ * 两个问题叠加，只有英文才暴露：
+ * 1. 0.055em 的中文字距会把英文缩写拆开 —— "don't" 渲染成 "don' t"，
+ *    因为 letter-spacing 在撇号两侧都加了空隙；
+ * 2. `--font-serif` 是中文衬线栈（Songti SC / Noto Serif SC），
+ *    英文会回退到系统 serif（Windows 上是宋体），它的 U+2019 撇号
+ *    带全角宽度，视觉上又是一个空格。
+ *
+ * 所以拉丁文既要归零字距，也要排在**西文衬线字体**上（Georgia 等），
+ * 与中文标题的宋体质感保持同类，但撇号宽度正常。
+ * 判据与切换见 SubtitleBox.tsx 的 is-latin 类。 */
+.subtitle-text.is-latin {
+  letter-spacing: 0;
+  font-family: Georgia, "Times New Roman", "Iowan Old Style", serif;
+}
 .stream-caret { display: inline-block; width: 1px; height: 1em; margin-left: 5px; vertical-align: -0.12em; background: var(--accent-bright); animation: caret-blink 0.8s steps(1) infinite; }
 @keyframes caret-blink { 50% { opacity: 0; } }
 .dialogue-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(181, 88, 41, 0.25); color: #e0a58a; font-size: 11px; }

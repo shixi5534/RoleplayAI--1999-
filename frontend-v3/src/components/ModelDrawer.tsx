@@ -83,7 +83,7 @@ function providerLabel(provider: string): string {
   return PROVIDERS.find((item) => item.id === provider)?.label ?? provider;
 }
 
-function normalizeBase(provider: ProviderId, value: string): string {
+function normalizeBase(value: string): string {
   return value.trim().replace(/\/+$/, "");
 }
 
@@ -155,7 +155,16 @@ export function ModelDrawer({
     !!config &&
     provider === config.provider &&
     model.trim() === config.model &&
-    normalizeBase(provider, baseUrl) === normalizeBase(provider, config.base_url);
+    normalizeBase(baseUrl) === normalizeBase(config.base_url);
+
+  // 配置读取失败时，状态卡不再永远停在「读取中…」：在卡片原地给一个重试入口。
+  const retryConfig = async () => {
+    try {
+      await onConfigRefresh();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "读取思考引擎配置失败", "error");
+    }
+  };
 
   const effectiveBase = useMemo(() => {
     if (isMock) return "";
@@ -260,7 +269,7 @@ export function ModelDrawer({
   };
 
   function sameAsServerBase(): boolean {
-    return !!config && normalizeBase(provider, effectiveBase) === normalizeBase(provider, config.base_url);
+    return !!config && normalizeBase(effectiveBase) === normalizeBase(config.base_url);
   }
 
   const applyLocal = () => {
@@ -358,10 +367,18 @@ export function ModelDrawer({
               <span className={`engine-state-dot ${isOverridden ? "is-override" : "is-default"}`} />
             </div>
             <small>{isOverridden ? "仅此浏览器 · 临时覆盖" : "服务端默认 · 全局共用"}</small>
-            <h3>{isOverridden ? model || "已覆盖" : config?.model || "读取中…"}</h3>
+            {/* 这张卡描述「此刻是谁在回答」，所以覆盖态读的是已生效的 override，
+                而不是下面表单里还在改的草稿（model / provider 是输入框的 state）。 */}
+            <h3>
+              {isOverridden
+                ? override?.model || "已覆盖"
+                : config?.model || (configLoading ? "读取中…" : "未能读取配置")}
+            </h3>
             <p>
               {isOverridden ? providerLabel(override?.provider ?? provider) : providerLabel(config?.provider ?? "")}
-              {!isOverridden && config?.is_local ? " · 本地" : " · 在线网关"}
+              {(isOverridden ? (override?.provider ?? provider) === "ollama" : !!config?.is_local)
+                ? " · 本地"
+                : " · 在线网关"}
             </p>
             <div className="current-engine-meta">
               <span>
@@ -380,6 +397,11 @@ export function ModelDrawer({
             {isOverridden && (
               <button type="button" className="btn-soft btn-sm current-reset-btn" onClick={() => onApplyOverride(null, "")}>
                 <RotateCcw size={14} /> 回到服务端默认
+              </button>
+            )}
+            {!isOverridden && !config && !configLoading && (
+              <button type="button" className="btn-soft btn-sm current-reset-btn" onClick={() => void retryConfig()}>
+                <RotateCcw size={14} /> 重新读取配置
               </button>
             )}
           </div>

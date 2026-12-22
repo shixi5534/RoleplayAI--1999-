@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Check,
@@ -21,6 +22,7 @@ import {
   updateCharacter,
 } from "../lib/api";
 import { primaryName, secondaryName } from "../lib/utils";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DrawerShell } from "./DrawerShell";
 
 interface Props {
@@ -42,6 +44,27 @@ const EMPTY_FORM: CharacterForm = {
   first_mes: "",
   system_prompt: "",
 };
+
+const FORM_KEYS = Object.keys(EMPTY_FORM) as Array<keyof CharacterForm>;
+
+function isSameForm(a: CharacterForm, b: CharacterForm): boolean {
+  return FORM_KEYS.every((key) => (a[key] ?? "") === (b[key] ?? ""));
+}
+
+/** 角色卡 → 编辑表单（字段与后端 `CharacterForm` 一一对应）。 */
+function formFromCard(card: CharacterCard): CharacterForm {
+  return {
+    name: card.name,
+    description: card.description ?? "",
+    personality: card.personality ?? "",
+    scenario: card.scenario ?? "",
+    background: card.background ?? "",
+    behavior_rules: card.behavior_rules ?? "",
+    tone: card.tone ?? "",
+    first_mes: card.first_mes ?? "",
+    system_prompt: card.system_prompt ?? "",
+  };
+}
 
 const FORM_FIELDS: Array<{
   key: keyof CharacterForm;
@@ -70,13 +93,32 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
   const [busyAction, setBusyAction] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  // 表单基线：进入编辑 / 新建那一刻的表单快照；当前表单与它不同即为「有未保存修改」。
+  // 2026-12-19 之前没有任何脏数据保护：Esc、误点遮罩、点左侧列表都会直接丢掉整稿
+  //（单个字段上限 2 万字）。
+  const [formBaseline, setFormBaseline] = useState<CharacterForm | null>(null);
+  // 确认「放弃修改」之后才执行的动作（切到别的角色 / 返回档案 / 关闭抽屉）。
+  const [discardConfirm, setDiscardConfirm] = useState<{ run: () => void } | null>(null);
   // Guards against out-of-order responses when switching characters quickly,
   // and lets the "click again to confirm" state expire on its own.
   const loadSeqRef = useRef(0);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 保存回填时用：`save()` 闭包里的 selectedId 可能已经过期。
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+
+  const dirty = mode !== "view" && formBaseline !== null && !isSameForm(form, formBaseline);
+
+  /** 有未保存修改时先确认；没有（或已确认放弃）才执行 action。 */
+  const guardDirty = (action: () => void) => {
+    if (!dirty) {
+      action();
+      return;
+    }
+    setDiscardConfirm({ run: action });
+  };
 
   const selectedSummary = characters.find((character) => character.id === selectedId) ?? null;
-  const name = selectedSummary ? primaryName(selectedSummary.name) : "选择一位角色";
   const latin = selectedSummary ? secondaryName(selectedSummary.name) : "";
 
   const loadCard = async (id: string) => {
@@ -112,17 +154,9 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
 
   const startEdit = () => {
     if (!card) return;
-    setForm({
-      name: card.name,
-      description: card.description ?? "",
-      personality: card.personality ?? "",
-      scenario: card.scenario ?? "",
-      background: card.background ?? "",
-      behavior_rules: card.behavior_rules ?? "",
-      tone: card.tone ?? "",
-      first_mes: card.first_mes ?? "",
-      system_prompt: card.system_prompt ?? "",
-    });
+    const next = formFromCard(card);
+    setForm(next);
+    setFormBaseline(next);
     setMode("edit");
     setListOpen(false);
   };
@@ -131,6 +165,7 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
     setSelectedId(null);
     setCard(null);
     setForm({ ...EMPTY_FORM });
+    setFormBaseline({ ...EMPTY_FORM });
     setMode("create");
     setListOpen(false);
     setConfirmDelete(false);
@@ -138,13 +173,12 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
 
   const cancelCreate = () => {
     const fallback = activeId ?? characters[0]?.id ?? null;
-    if (fallback) {
-      const alreadySelected = selectedId === fallback && !!card;
-      setSelectedId(fallback);
-      setMode("view");
-      // If the id does not change, the effect will not re-run — reload explicitly.
-      if (!alreadySelected) void loadCard(fallback);
-    }
+    if (!fallback) return;
+    // id 会变时，selectedId 的 effect 会重新拉取档案。
+    setSelectedId(fallback);
+    setMode("view");
+    // id 不变时 effect 不会重跑：只有这时才显式重载（例如上次读取失败、card 为空）。
+    if (selectedId === fallback && !card) void loadCard(fallback);
   };
 
   const save = async () => {
@@ -162,16 +196,34 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
         setMode("view");
         await loadCard(result.id);
       } else if (selectedId) {
-        await updateCharacter(selectedId, form);
+        const targetId = selectedId;
+        await updateCharacter(targetId, form);
         onNotify("角色档案已保存", "success");
         await onChanged();
-        await loadCard(selectedId);
+        // 只在用户仍停在这位角色时回填。否则会把 A 的档案盖到 B 的详情上、而列表高亮
+        // 的是 B，随后「删除 / 请她相伴」作用的都是 B。
+        if (selectedIdRef.current === targetId) await loadCard(targetId);
       }
     } catch (error) {
       onNotify(error instanceof Error ? error.message : "保存角色失败", "error");
     } finally {
       setSaving(false);
     }
+  };
+
+  const requestClose = () => guardDirty(onClose);
+
+  const selectCharacter = (id: string) =>
+    guardDirty(() => {
+      setSelectedId(id);
+      setMode("view");
+      setListOpen(false);
+    });
+
+  const confirmDiscard = () => {
+    const pending = discardConfirm;
+    setDiscardConfirm(null);
+    pending?.run();
   };
 
   const activate = async () => {
@@ -231,6 +283,7 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
       icon={<UsersRound size={22} />}
       size="xl"
       onClose={onClose}
+      onRequestClose={requestClose}
     >
       <button
         type="button"
@@ -241,7 +294,12 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
       </button>
       <div className="character-layout">
         <aside className={`character-list ${listOpen ? "is-open" : ""}`} aria-label="角色列表">
-          <button type="button" className="btn-soft character-add-btn" onClick={startCreate}>
+          <button
+            type="button"
+            className="btn-soft character-add-btn"
+            onClick={() => guardDirty(startCreate)}
+            disabled={saving}
+          >
             <Plus size={16} /> 邀请一位新角色
           </button>
           <div className="character-list-label">
@@ -255,11 +313,9 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
                 key={character.id}
                 type="button"
                 className={`character-list-item ${selected ? "is-selected" : ""}`}
-                onClick={() => {
-                  setSelectedId(character.id);
-                  setMode("view");
-                  setListOpen(false);
-                }}
+                // 保存期间锁定列表：否则保存回填会把 A 的档案盖到 B 的详情上（见 save）。
+                disabled={saving}
+                onClick={() => selectCharacter(character.id)}
               >
                 <span className="character-seal">{primaryName(character.name).slice(0, 1)}</span>
                 <span className="character-list-copy">
@@ -285,7 +341,12 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
                   <h3>写下她的名字</h3>
                   <p>从一句自我介绍开始，剩下的可以慢慢补充。</p>
                 </div>
-                <button type="button" className="btn-ghost" onClick={cancelCreate} disabled={!selectedId && characters.length === 0}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => guardDirty(cancelCreate)}
+                  disabled={!selectedId && characters.length === 0}
+                >
                   <ArrowLeft size={15} /> 返回
                 </button>
               </div>
@@ -322,7 +383,7 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
                   <h3>续写 {primaryName(originalName)}</h3>
                   <p>保存后，下一次对话会立刻使用新的设定。</p>
                 </div>
-                <button type="button" className="btn-ghost" onClick={() => setMode("view")}>
+                <button type="button" className="btn-ghost" onClick={() => guardDirty(() => setMode("view"))}>
                   <ArrowLeft size={15} /> 返回档案
                 </button>
               </div>
@@ -409,6 +470,21 @@ export function CharacterDrawer({ characters, activeId, onChanged, onNotify, onC
           )}
         </div>
       </div>
+      {/* 经 portal 渲染到 body：确认框要在抽屉的焦点陷阱与 Esc 处理之外，由它自己接管焦点。 */}
+      {discardConfirm &&
+        createPortal(
+          <ConfirmDialog
+            title="放下这份还没保存的修改？"
+            message={`${
+              mode === "create" ? form.name?.trim() || "这位新角色" : `「${primaryName(originalName)}」`
+            }的设定还没保存。离开后，这些文字不会留下。`}
+            label="放弃修改"
+            tone="danger"
+            onCancel={() => setDiscardConfirm(null)}
+            onConfirm={confirmDiscard}
+          />,
+          document.body,
+        )}
     </DrawerShell>
   );
 }

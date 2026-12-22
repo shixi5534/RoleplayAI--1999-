@@ -100,6 +100,10 @@ export const SpineStage = forwardRef<SpineHandle, Props>(function SpineStage(
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // `spine:init-done` 由 legacy 单例在 window 上广播。监听器要由本 effect 持有才能在
+    // 卸载 / 重试时摘掉：旧实现把它定义在 boot() 里，且 `disposed` 分支先 return、走不到
+    // removeEventListener，于是卸载后若 init 才完成，监听器就永久留在 window 上。
+    let detach: (() => void) | null = null;
     setStatus("loading");
     setError("");
     callbacksRef.current.onReadyChange?.(false);
@@ -114,10 +118,13 @@ export const SpineStage = forwardRef<SpineHandle, Props>(function SpineStage(
       adapterRef.current = adapter;
 
       const onInitDone = (event: Event) => {
+        // Detach first, unconditionally; only then decide whether we still care.
+        detach?.();
+        detach = null;
+        if (timer) clearTimeout(timer);
+        timer = null;
         if (disposed) return;
         const detail = (event as CustomEvent<{ ok?: boolean; error?: string }>).detail ?? {};
-        if (timer) clearTimeout(timer);
-        window.removeEventListener("spine:init-done", onInitDone);
         if (detail.ok) {
           setStatus("ready");
           callbacksRef.current.onReadyChange?.(true);
@@ -136,9 +143,12 @@ export const SpineStage = forwardRef<SpineHandle, Props>(function SpineStage(
         }
       };
       window.addEventListener("spine:init-done", onInitDone);
+      detach = () => window.removeEventListener("spine:init-done", onInitDone);
       timer = setTimeout(() => {
         if (disposed) return;
-        window.removeEventListener("spine:init-done", onInitDone);
+        detach?.();
+        detach = null;
+        timer = null;
         if (adapter.ready) return; // 迟到的成功不再判超时
         setStatus("error");
         setError("等待 Spine 小人超时");
@@ -155,7 +165,9 @@ export const SpineStage = forwardRef<SpineHandle, Props>(function SpineStage(
       });
       if (!ok && !disposed) {
         if (timer) clearTimeout(timer);
-        window.removeEventListener("spine:init-done", onInitDone);
+        timer = null;
+        detach?.();
+        detach = null;
         setStatus("error");
         setError("Spine 渲染器未能启动");
         callbacksRef.current.onReadyChange?.(false, "Spine 渲染器未能启动");
@@ -173,6 +185,10 @@ export const SpineStage = forwardRef<SpineHandle, Props>(function SpineStage(
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
+      detach?.();
+      detach = null;
+      // destroy() 递增 legacy 的会话号：还在等映射表的 init 会在 await 之后自行退出，
+      // 不会再建出一个没人回收的 SpineCanvas。
       const adapter = adapterRef.current;
       adapterRef.current = null;
       try {

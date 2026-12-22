@@ -22,7 +22,12 @@ export function loadClassicScript(src: string, label = src): Promise<void> {
       script.dataset.loaded = "true";
       resolve();
     };
-    script.onerror = () => reject(new Error(`无法加载 ${label}：${src}`));
+    script.onerror = () => {
+      // 把失败的节点摘掉：重试必须插入一个全新的 <script>。留着它的话，下一次调用只会
+      // 命中这个死节点、挂上永远不会再触发的 load/error 监听，舞台就停在「正在唤醒」。
+      script.remove();
+      reject(new Error(`无法加载 ${label}：${src}`));
+    };
     document.head.appendChild(script);
   });
 }

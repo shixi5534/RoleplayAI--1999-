@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { detectGesture } from "../domain/action-command";
 import { emotionMap, normalizeEmotion, resolveEmotion } from "../domain/emotion-mapper";
 import { turnReducer, type TurnAction } from "../domain/turn-reducer";
+import { getActiveCharacter } from "../services/character-api";
 import { clearSession, getHistory } from "../services/chat-api";
 import { streamChat } from "../services/chat-stream";
 import { synthesize, transcribe } from "../services/voice-api";
@@ -201,8 +202,17 @@ async function performSend(text: string, appendUser: boolean, clearDraft: boolea
     });
     if (generation !== operationGeneration) return;
     if (result.stopReason === "user") commitTurn({ type: "stop" }, generation);
-    else if (result.stopReason === "idle" || result.stopReason === "total") {
-      commitTurn({ type: "error", message: "响应超时，请重试（生成时间过长或服务无响应）" }, generation);
+    else if (result.stopReason === "idle") {
+      // 区分两种超时，让用户知道回复是被截断的还是服务失联（审查 P1-3）。
+      commitTurn(
+        { type: "error", message: "服务长时间无响应，回复已中断（已收到的部分保留）" },
+        generation,
+      );
+    } else if (result.stopReason === "total") {
+      commitTurn(
+        { type: "error", message: "生成超时（已超过 10 分钟），回复已中断（已收到的部分保留）" },
+        generation,
+      );
     } else if (result.stopReason === "error") {
       commitTurn({ type: "error", message: "生成失败，请重试" }, generation);
     } else if (!turnCompleted) {
@@ -391,6 +401,43 @@ if (typeof window !== "undefined") {
     recorder?.dispose();
     player?.stop();
   });
+}
+
+/**
+ * 启动时把「当前激活角色」同步进 store。
+ *
+ * ## 为什么需要这一步（2026-12-09 修的真实缺陷）
+ *
+ * v2 前端从不调用 `/api/characters/*`，`character.characterId` 恒为初始值 `""`。
+ * 而 `createVoicePlayer` 的 `getSettings()` 把 `characterId` 原样作为 TTS 请求的
+ * `character_id` 发出。后端 `_profile_for("")` 直接返回 `(None, None)`
+ * → 角色声音绑定（「无名者 · 英配克隆」，参考音频 en/08）**从未生效**。
+ *
+ * 用户侧表现就是「音色不对」：明明配好了克隆档案，听到的却是 Audio8 默认音色。
+ * 实测同一句话：不传 character_id → 258 KB / 2.93 s；
+ * 传 character_id → 213 KB / 2.41 s，音频 sha256 不同。
+ *
+ * 这一行同时修好了第二个症状：SSE 请求里的 `character_id` 也是从这里取的，
+ * 之前同样为空，等于对话一直在用"默认角色"而不是激活角色。
+ *
+ * 失败不抛出：取不到就保持空值，退化成全局默认音色（与改造前一致）。
+ */
+export function syncActiveCharacter(): Promise<void> {
+  return getActiveCharacter()
+    .then((character) => {
+      if (!character) return;
+      useAppStore.setState((current) => ({
+        character: { ...current.character, characterId: character.id },
+      }));
+    })
+    .catch(() => {
+      /* 角色同步是增强项，失败不影响对话与朗读主链路。 */
+    });
+}
+
+if (typeof window !== "undefined") {
+  // 不 await：角色同步与首屏渲染并行，慢一点也没关系。
+  void syncActiveCharacter();
 }
 
 export function resetStoreForTests() {

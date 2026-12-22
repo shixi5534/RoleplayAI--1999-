@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const distDir = path.join(root, "dist");
-const staticDir = path.join(distDir, "static");
 
 const argv = process.argv.slice(2);
 const asJson = argv.includes("--json");

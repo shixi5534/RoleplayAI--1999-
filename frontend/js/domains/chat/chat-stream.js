@@ -24,7 +24,11 @@
 import { parseActionCommands } from "./chat-text.js";
 
 const IDLE_MS = 60 * 1000;
-const TOTAL_MS = 120 * 1000;
+// 总超时只作兜底（审查 P1-3）：流式接口只要持续有数据就说明后端还在正常生成，
+// 整次超时没有存在的必要。原值 120s 会把本地小模型的长回复拦腰截断
+// （7B 量化模型 1000 字以上约需 2–4 分钟），后端并不知道、会继续生成到结束白占显存，
+// 用户只看到半句话。这里放宽到 10 分钟兜底，真正的保护交给 IDLE_MS。
+const TOTAL_MS = 10 * 60 * 1000;
 
 /**
  * @param {string} text 用户发言
@@ -158,9 +162,15 @@ export async function streamChat(text, opts, deps) {
 
     if (opts.onComplete) opts.onComplete(fullReply, sawChunk);
   } catch (e) {
-    // AbortError 要映射成可读提示，保证 UI（按钮/typing）一定能恢复
+    // AbortError 要映射成可读提示，保证 UI（按钮/typing）一定能恢复。
+    // 区分中断原因（审查 P1-3）：让用户知道回复是被截断的，而不是「一切正常」。
     if (e && e.name === "AbortError") {
-      if (opts.onFail) opts.onFail("响应超时，请重试（生成时间过长或服务无响应）");
+      const reason = controller.signal.reason;
+      const msg =
+        reason === "total-timeout"
+          ? "生成超时（已超过 10 分钟），回复已中断（已收到的部分保留）"
+          : "服务长时间无响应，回复已中断（已收到的部分保留）";
+      if (opts.onFail) opts.onFail(msg);
     } else if (opts.onFail) {
       opts.onFail(e && e.message ? e.message : String(e));
     }

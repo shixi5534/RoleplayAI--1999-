@@ -151,12 +151,26 @@ t("⚠️ sanitizeState 清除「云端无 key」坏配置", () => {
   assert.equal(state.provider, "ollama");
 });
 
-t("sanitizeState 保留合法配置", () => {
+t("sanitizeState 保留合法配置（并就地剥掉明文 key）", () => {
+  // 审查 P1-2：合法配置要保留，但明文 api_key 一律迁移成掩码。
   const { state, wasCleaned } = LLM.sanitizeState({
-    configured: true, provider: "deepseek", model: "x", api_key: "sk-1",
+    configured: true, provider: "deepseek", model: "x", api_key: "sk-1234567890",
+  });
+  assert.equal(state.provider, "deepseek");
+  assert.equal(state.model, "x");
+  // 明文 key 已被清除，只剩掩码
+  assert.equal(state.api_key, "");
+  assert.equal(state.key_masked, "sk-****7890");
+  // 发生了清洗（因为剥掉了 key），下次启动会回写干净值
+  assert.equal(wasCleaned, true);
+});
+
+t("sanitizeState 已迁移配置（只有掩码）不再清洗", () => {
+  const { state, wasCleaned } = LLM.sanitizeState({
+    configured: true, provider: "deepseek", model: "x", api_key: "", key_masked: "sk-****7890",
   });
   assert.equal(wasCleaned, false);
-  assert.equal(state.provider, "deepseek");
+  assert.equal(state.key_masked, "sk-****7890");
 });
 
 t("sanitizeState ollama 无 key 合法", () => {
@@ -176,11 +190,21 @@ t("buildOverride 与全局一致返回 null（复用全局实例）", () => {
   assert.equal(LLM.buildOverride(user, server), null);
 });
 
-t("buildOverride 有 api_key 必须返回 override", () => {
+t("buildOverride 绝不输出 api_key（审查 P1-2）", () => {
   const server = { provider: "openai", model: "gpt-4o", base_url: "https://api.openai.com/v1" };
+  // 即使存量状态里还残留 api_key（sanitize 前），也不能进请求体
   const user = { configured: true, provider: "openai", model: "gpt-4o", base_url: "", api_key: "sk-x" };
   const o = LLM.buildOverride(user, server);
-  assert.ok(o && o.api_key === "sk-x");
+  // 与全局完全一致 → null（复用全局实例，key 由后端 .env 提供）
+  assert.equal(o, null);
+});
+
+t("buildOverride 不同模型时也不带 api_key", () => {
+  const server = { provider: "openai", model: "gpt-4o", base_url: "https://api.openai.com/v1" };
+  const user = { configured: true, provider: "openai", model: "gpt-4o-mini", base_url: "", api_key: "sk-x" };
+  const o = LLM.buildOverride(user, server);
+  assert.ok(o && o.model === "gpt-4o-mini");
+  assert.equal("api_key" in o, false);
 });
 
 t("buildOverride 不同模型返回 override", () => {
@@ -190,10 +214,13 @@ t("buildOverride 不同模型返回 override", () => {
   assert.ok(o && o.model === "gpt-4.1");
 });
 
-t("validateForm 云端必须带 key", () => {
-  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "" }), "云端需填写 API Key");
-  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "   " }), "云端需填写 API Key");
-  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "sk" }), null);
+t("validateForm 云端 key 留空表示沿用后端已保存的 key（审查 P1-2）", () => {
+  // 空/纯空格 = 不修改，直接通过（key 在后端 .env 里）
+  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "" }), null);
+  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "   " }), null);
+  // 真要换 key 时校验明显过短的值
+  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "sk" }), "API Key 看起来不完整");
+  assert.equal(LLM.validateForm({ provider: "openai", model: "gpt-4o", api_key: "sk-1234567890" }), null);
 });
 
 t("validateForm 必须选模型", () => {

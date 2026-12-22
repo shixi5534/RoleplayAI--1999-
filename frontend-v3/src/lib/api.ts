@@ -10,7 +10,8 @@ import type {
   VoiceCapabilities,
   Live2DResult,
 } from "../types";
-import { extractMotions, friendlyErrorMessage } from "./utils";
+import { createStreamSanitizer } from "./stream-sanitizer";
+import { friendlyErrorMessage } from "./utils";
 
 export class ApiError extends Error {
   status: number;
@@ -185,10 +186,20 @@ export async function streamChat(
   else externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
   armIdle();
 
-  let fullText = "";
-  let receivedDone = false;
-  let sawError = false;
-  try {
+    let fullText = "";
+    let receivedDone = false;
+    // Tokens arrive verbatim from the model: whitespace between them is
+    // meaningful and motion directives may be cut in half, so only the
+    // sanitizer decides what is safe to show (see stream-sanitizer.ts).
+    // Declared outside the try: the abort path below still needs to flush it.
+    const sanitizer = createStreamSanitizer();
+    const emit = (text: string) => {
+      if (!text) return;
+      fullText += text;
+      callbacks.onChunk?.(text);
+    };
+    const flushTail = () => emit(sanitizer.flush());
+    try {
     let response: Response;
     try {
       response = await fetch("/chat/stream", {
@@ -198,7 +209,10 @@ export async function streamChat(
         credentials: "same-origin",
         signal: controller.signal,
       });
-    } catch (error) {
+    } catch {
+      // Either the visitor stopped the reply or the idle limit fired; the
+      // caller learns which from the flags below. Anything else is a network
+      // failure.
       if (controller.signal.aborted) {
         return { fullText, userAborted, timedOut, receivedDone };
       }
@@ -230,12 +244,8 @@ export async function streamChat(
           text = parsed.data;
         }
         if (typeof text !== "string") return;
-        const { clean, motions } = extractMotions(text);
-        for (const motion of motions) callbacks.onMotion?.(motion);
-        if (clean) {
-          fullText += clean;
-          callbacks.onChunk?.(clean);
-        }
+        emit(sanitizer.push(text));
+        for (const motion of sanitizer.takeMotions()) callbacks.onMotion?.(motion);
       } else if (parsed.event === "emotion") {
         try {
           const payload = JSON.parse(parsed.data) as { emotion?: unknown; score?: unknown };
@@ -247,6 +257,8 @@ export async function streamChat(
         }
       } else if (parsed.event === "done") {
         receivedDone = true;
+        // Whatever the sanitizer was still holding belongs to the reply.
+        flushTail();
         let payload: { follow_ups?: string[]; live2d?: Live2DResult | null } = {};
         try {
           payload = JSON.parse(parsed.data) as typeof payload;
@@ -255,7 +267,6 @@ export async function streamChat(
         }
         callbacks.onDone?.(payload);
       } else if (parsed.event === "error") {
-        sawError = true;
         let detail = "生成回复时出现问题，请重试。";
         try {
           detail = friendlyErrorMessage(JSON.parse(parsed.data));
@@ -266,27 +277,42 @@ export async function streamChat(
       }
     };
 
+    const EVENT_BOUNDARY = /\r?\n\r?\n/;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       armIdle();
       buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.search(/\r?\n\r?\n/);
-      while (boundary !== -1) {
-        const block = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + (buffer.slice(boundary).startsWith("\r\n") ? 4 : 2));
+      let boundary = EVENT_BOUNDARY.exec(buffer);
+      while (boundary) {
+        const block = buffer.slice(0, boundary.index);
+        // Step past exactly what the pattern matched (2, 3 or 4 characters):
+        // "\n\n", "\r\n\r\n" and the mixed "\n\r\n" / "\r\n\n" are all valid.
+        buffer = buffer.slice(boundary.index + boundary[0].length);
         consumeBlock(block);
-        boundary = buffer.search(/\r?\n\r?\n/);
+        if (receivedDone) break;
+        boundary = EVENT_BOUNDARY.exec(buffer);
+      }
+      // `done` is the last event by contract. Do not wait for the server to
+      // close the socket: its post-reply cleanup could otherwise outlive the
+      // idle limit and turn a complete reply into a timeout.
+      if (receivedDone) {
+        buffer = "";
+        await reader.cancel().catch(() => undefined);
+        break;
       }
     }
     buffer += decoder.decode();
-    if (buffer.trim()) consumeBlock(buffer);
-    if (!receivedDone && !sawError && fullText.length === 0) {
+    if (!receivedDone && buffer.trim()) consumeBlock(buffer);
+    flushTail();
+    if (!receivedDone && fullText.length === 0) {
       throw new ApiError("服务提前结束了本次回复，请检查后端日志后重试。", 0, "/chat/stream");
     }
     return { fullText, userAborted, timedOut, receivedDone };
   } catch (error) {
     if (controller.signal.aborted) {
+      // Whatever the sanitizer still holds is part of the reply the visitor keeps.
+      flushTail();
       return { fullText, userAborted, timedOut, receivedDone };
     }
     throw error;
@@ -423,6 +449,8 @@ export async function synthesizeVoice(params: {
   pitch?: number;
   volume?: number;
   engine?: string;
+  /** Aborting it cancels the request, so a reply the visitor stopped is not synthesized in vain. */
+  signal?: AbortSignal;
 }): Promise<{ blob: Blob; engine: string }> {
   const form = new FormData();
   form.append("text", params.text);
@@ -434,8 +462,14 @@ export async function synthesizeVoice(params: {
   if (params.engine) form.append("engine", params.engine);
   let response: Response;
   try {
-    response = await fetch("/voice/tts", { method: "POST", body: form, credentials: "same-origin" });
-  } catch {
+    response = await fetch("/voice/tts", {
+      method: "POST",
+      body: form,
+      credentials: "same-origin",
+      signal: params.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError("语音服务暂时无法连接。", 0, "/voice/tts");
   }
   if (!response.ok) {
@@ -505,6 +539,7 @@ export async function synthesizeEdgeFallback(params: {
   characterId?: string;
   voiceId: string;
   speed?: number;
+  signal?: AbortSignal;
 }): Promise<Blob> {
   let response: Response;
   try {
@@ -512,6 +547,7 @@ export async function synthesizeEdgeFallback(params: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
+      signal: params.signal,
       body: JSON.stringify({
         text: params.text,
         character_id: params.characterId ?? "",
@@ -523,7 +559,8 @@ export async function synthesizeEdgeFallback(params: {
         use_cache: true,
       }),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError("在线语音回退也无法连接。", 0, "/voice/synthesize");
   }
   if (!response.ok) {

@@ -4,7 +4,10 @@ import { ApiError } from "./http-client";
 import { createSSEParser } from "./sse-parser";
 
 export const IDLE_TIMEOUT_MS = 60_000;
-export const TOTAL_TIMEOUT_MS = 120_000;
+// 总超时只作兜底（审查 P1-3）：流式只要持续有数据就说明后端在正常生成，
+// 原 120s 会把本地小模型的长回复截断（1000 字以上约需 2–4 分钟）。
+// 真正的保护是 IDLE_TIMEOUT_MS，总超时放宽到 10 分钟避免误伤。
+export const TOTAL_TIMEOUT_MS = 10 * 60_000;
 
 export type StopReason = "user" | "idle" | "total" | "error" | null;
 

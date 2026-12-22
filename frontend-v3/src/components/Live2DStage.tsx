@@ -33,6 +33,43 @@ interface EmotionMap {
 /** 舞台句柄（与 SpineStage 同一形状，界面据此无差别驱动两种渲染器）。 */
 export type Live2DHandle = StageHandle;
 
+/**
+ * Pixi / Cubism 的最小结构类型：只声明本文件真正用到的成员，运行时对象来自
+ * `/assets/lib/` 下的经典脚本（没有 d.ts）。
+ */
+interface PixiApp {
+  view: HTMLCanvasElement;
+  screen: { width: number; height: number };
+  stage: { addChild(child: Live2DModel): void };
+  resize(): void;
+  destroy(removeView?: boolean, options?: { children?: boolean; texture?: boolean; baseTexture?: boolean }): void;
+}
+
+interface Live2DModel {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: { x: number; set(value: number): void };
+  internalModel: {
+    width: number;
+    height: number;
+    coreModel: {
+      getDrawableCount(): number;
+      getDrawableOpacity(index: number): number | null | undefined;
+    };
+    getDrawableVertices(index: number): number[] | undefined;
+  };
+  motion(group: string, index?: number, priority?: number): unknown;
+  expression(index: number | string): unknown;
+  destroy(): void;
+}
+
+interface PixiGlobal {
+  Application: new (options: Record<string, unknown>) => PixiApp;
+  live2d?: { Live2DModel: { from(url: string, options: Record<string, unknown>): Promise<Live2DModel> } };
+}
+
 interface Props {
   /** 要加载的 model3.json（来自 model-catalog 的 Live2DModelDef.url） */
   model: Live2DModelDef;
@@ -50,6 +87,8 @@ const SCRIPTS = [
 ];
 const EMOTION_URL = "/assets/live2d/emotion_map.json";
 const INTERACT_URL = "/assets/live2d/interact_map.json";
+/** 模型本体（moc3 + 贴图）的加载上限；超时按失败处理并允许重试，而不是永远转圈。 */
+const MODEL_TIMEOUT_MS = 30_000;
 const EMOTION_PARENT: Record<string, string> = {
   love: "happy",
   grateful: "happy",
@@ -66,10 +105,12 @@ function loadRuntime(): Promise<void> {
   if (!runtimePromise) {
     runtimePromise = (async () => {
       for (const src of SCRIPTS) await loadClassicScript(src, "Live2D 运行时");
-      const pixi = (window as unknown as { PIXI?: { live2d?: { startUpCubism4?: () => void } } }).PIXI;
+      const pixi = (window as unknown as { PIXI?: PixiGlobal }).PIXI;
       if (!pixi?.live2d) throw new Error("Live2D 运行时没有正确加载");
-      pixi.live2d.startUpCubism4?.();
+      // 与 cubism4 运行时握手：入口挂在 pixi-live2d-display 上，不在我方结构类型里。
+      (pixi.live2d as unknown as { startUpCubism4?: () => void }).startUpCubism4?.();
     })().catch((error) => {
+      // 失败后清掉缓存的 Promise：「重新唤醒」才会真的再加载一次。
       runtimePromise = null;
       throw error;
     });
@@ -86,8 +127,8 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const runtimeRef = useRef<{
-    app: any;
-    model: any;
+    app: PixiApp;
+    model: Live2DModel;
     expressionIndex: Record<string, number>;
     motionNames: Set<string>;
     emotionMap: EmotionMap | null;
@@ -127,6 +168,27 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
   useEffect(() => {
     let disposed = false;
     const modelUrl = modelDef.url;
+    // `app` 与 `model` 放在 effect 作用域，而不是藏在 boot() 里：模型加载失败、超时、
+    // 卸载这几条出口都必须经过同一个 destroyApp()，否则 WebGL 上下文与 ticker 会随
+    // 每一次「重新唤醒」累积泄漏（2026-12-19 之前只有「加载成功」这一条路会销毁）。
+    let app: PixiApp | null = null;
+    const destroyApp = () => {
+      const rt = runtimeRef.current;
+      runtimeRef.current = null;
+      if (rt?.holdTimer) clearTimeout(rt.holdTimer);
+      if (rt?.resizeObserver) rt.resizeObserver.disconnect();
+      if (rt?.onResize) window.removeEventListener("resize", rt.onResize);
+      const current = app;
+      app = null;
+      if (!current) return;
+      try {
+        current.destroy(true, { children: true, texture: true, baseTexture: true });
+      } catch {
+        /* Ignore cleanup race with renderer teardown. */
+      }
+      // 让回退界面不被一张已失效的空白画布盖住。
+      hostRef.current?.replaceChildren();
+    };
     setStatus("loading");
     setError("");
     callbacksRef.current.onReadyChange?.(false);
@@ -135,7 +197,8 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
       await loadRuntime();
       const host = hostRef.current;
       if (disposed || !host) return;
-      const PIXI = (window as unknown as { PIXI: any }).PIXI;
+      const PIXI = (window as unknown as { PIXI: PixiGlobal }).PIXI;
+      if (!PIXI?.live2d) throw new Error("Live2D 运行时没有正确加载");
       const [emotionMap, interactMap, modelJson] = await Promise.all([
         fetch(EMOTION_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null) as Promise<EmotionMap | null>,
         fetch(INTERACT_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null) as Promise<{
@@ -159,7 +222,7 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
       }
       const motionNames = new Set<string>(Object.keys(modelJson?.FileReferences?.Motions ?? {}));
 
-      const app = new PIXI.Application({
+      const created = new PIXI.Application({
         width: host.clientWidth || 500,
         height: host.clientHeight || 640,
         backgroundAlpha: 0,
@@ -168,22 +231,53 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
         resolution: Math.min(window.devicePixelRatio || 1, 1.75),
         resizeTo: host,
       });
-      host.replaceChildren(app.view);
-      app.view.style.display = "block";
-      app.view.style.width = "100%";
-      app.view.style.height = "100%";
-      app.view.setAttribute("aria-hidden", "true");
+      app = created;
+      host.replaceChildren(created.view);
+      created.view.style.display = "block";
+      created.view.style.width = "100%";
+      created.view.style.height = "100%";
+      created.view.setAttribute("aria-hidden", "true");
 
-      const model = await PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: true });
+      const loaded = await new Promise<Live2DModel>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject(new Error(`等待 ${modelDef.name} 超时，请点「重新唤醒」再试一次`));
+        }, MODEL_TIMEOUT_MS);
+        PIXI.live2d!.Live2DModel.from(modelUrl, { autoInteract: true }).then(
+          (next) => {
+            clearTimeout(timer);
+            if (settled) {
+              // Already timed out: nobody will adopt this model, so free it here.
+              try {
+                next.destroy();
+              } catch {
+                /* Best-effort cleanup. */
+              }
+              return;
+            }
+            settled = true;
+            resolve(next);
+          },
+          (reason: unknown) => {
+            clearTimeout(timer);
+            if (settled) return;
+            settled = true;
+            reject(reason instanceof Error ? reason : new Error(String(reason)));
+          },
+        );
+      });
       if (disposed) {
+        // Unmounted while loading: destroyApp() already ran; the late model is ours to free.
         try {
-          app.destroy(true, { children: true, texture: true, baseTexture: true });
+          loaded.destroy();
         } catch {
           /* Best-effort cleanup. */
         }
         return;
       }
-      app.stage.addChild(model);
+      created.stage.addChild(loaded);
 
       // Measure the actual visible drawables. Cubism's layout box is much larger
       // than the character and would make the model appear small and off-center.
@@ -192,11 +286,11 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
       let maxX = -Infinity;
       let maxY = -Infinity;
       try {
-        const im = model.internalModel;
+        const im = loaded.internalModel;
         const core = im.coreModel;
         const count = core.getDrawableCount();
         for (let i = 0; i < count; i += 1) {
-          let opacity = 1;
+          let opacity: number | null | undefined = 1;
           try {
             opacity = core.getDrawableOpacity(i);
           } catch {
@@ -217,15 +311,15 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
       } catch (measureError) {
         console.warn("[Lunaria] Live2D 内容边界无法精确测量，使用布局框。", measureError);
       }
-      const im = model.internalModel;
+      const im = loaded.internalModel;
       const validBox = Number.isFinite(minX) && maxX > minX && maxY > minY;
       const content = validBox
         ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-        : { x: 0, y: 0, w: im?.width || model.width || 1024, h: im?.height || model.height || 1024 };
+        : { x: 0, y: 0, w: im?.width || loaded.width || 1024, h: im?.height || loaded.height || 1024 };
 
       runtimeRef.current = {
-        app,
-        model,
+        app: created,
+        model: loaded,
         expressionIndex,
         motionNames,
         emotionMap,
@@ -240,7 +334,7 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
 
       const onResize = () => {
         try {
-          app.resize();
+          created.resize();
         } catch {
           /* Older Pixi versions may not expose resize(). */
         }
@@ -255,7 +349,7 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
       }
       // Trigger a first idle gesture once the model is alive.
       try {
-        model.motion("b_idle", 0, 1);
+        loaded.motion("b_idle", 0, 1);
       } catch {
         /* Idle gesture is optional. */
       }
@@ -272,6 +366,8 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
     };
 
     boot().catch((reason) => {
+      // 失败也是一条出口：先回收已经创建的 app，再显示回退界面。
+      destroyApp();
       if (disposed) return;
       const message = reason instanceof Error ? reason.message : "Live2D 加载失败";
       setStatus("error");
@@ -281,17 +377,7 @@ export const Live2DStage = forwardRef<Live2DHandle, Props>(function Live2DStage(
 
     return () => {
       disposed = true;
-      const rt = runtimeRef.current;
-      runtimeRef.current = null;
-      if (!rt) return;
-      if (rt.holdTimer) clearTimeout(rt.holdTimer);
-      if (rt.resizeObserver) rt.resizeObserver.disconnect();
-      if (rt.onResize) window.removeEventListener("resize", rt.onResize);
-      try {
-        rt.app.destroy(true, { children: true, texture: true, baseTexture: true });
-      } catch {
-        /* Ignore cleanup race with renderer teardown. */
-      }
+      destroyApp();
     };
   }, [attempt, fitModel, modelDef]);
 

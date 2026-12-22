@@ -225,6 +225,11 @@
         this._exprMap = { emotions: {} };
       }
 
+      // 等映射表期间若已被 destroy() 或下一次 init() 取代，这里必须直接退出：
+      // 否则会建出一个再也没人回收的 SpineCanvas（孤儿 WebGL 循环）。
+      // 2026-12-20 修（V3 审查 #8）。
+      if (session !== this._session) return false;
+
       // 画布：铺满容器（透明），DPR 适配
       this._canvas = document.createElement("canvas");
       this._canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;";
@@ -969,6 +974,7 @@
     },
     destroy() {
       this._disposed = true;
+      this._session += 1; // 让在途的 init() 在 await 之后失效（见 init 里的会话复核）
       if (this._idleTimer) clearTimeout(this._idleTimer);
       if (this._emotionTimer) clearTimeout(this._emotionTimer);
       if (this._resizeObserver) { try { this._resizeObserver.disconnect(); } catch (_) {} }

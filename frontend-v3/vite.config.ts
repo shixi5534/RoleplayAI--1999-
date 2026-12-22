@@ -1,5 +1,12 @@
 import { defineConfig } from "vite";
+import type { UserConfig } from "vite";
+import type { InlineConfig } from "vitest";
 import react from "@vitejs/plugin-react";
+
+// `test` 字段的类型在这里显式声明，而不是用 `vitest/config` 的 defineConfig：
+// vitest 2.1 内嵌的是 vite 5，那份 defineConfig 用的是内嵌 vite 5 的 Plugin 类型，与顶层
+// vite 6 + @vitejs/plugin-react 对不上；它对 vite `UserConfig` 的模块扩充也落不到顶层类型上。
+type ViteConfig = UserConfig & { test?: InlineConfig };
 
 const backend = "http://127.0.0.1:8000";
 
@@ -59,7 +66,7 @@ function manualChunks(id: string): string | undefined {
   return "vendor";
 }
 
-export default defineConfig({
+const config: ViteConfig = {
   plugins: [react()],
   base: "/",
   build: {
@@ -89,4 +96,6 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.ts"],
   },
-});
+};
+
+export default defineConfig(config);
