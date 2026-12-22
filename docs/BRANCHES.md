@@ -28,6 +28,7 @@
 | 2026-11-13/14 | refactor-2026 解耦重构：`core/types.py`、`core/settings/` 7 域视图、`core/voice/`、`knowledge/channels/` + registry。`check_layers` 违规 24 → 17 |
 | 2026-11-30 | Go/Rust 语言选型评估（`docs/refactor-2026/语言选型评估_Go-Rust_2026-11-30.md`） |
 | 2026-12-01 | ① 清理 111 个误跟踪的 pytest 临时文件，全部历史推上远端；② mypy 实测（236→126，零真 bug）；③ **语义索引重建**（9021→14247 块，修复生产静默停用的语义通道）；④ **P0 性能修复**：embedder 同步路径连接池 |
+| 2026-12-22 | **检索层**：RRF 融合分当排序次级键 + 开 vector(w=3) 与 lex(w=4,k=1) 通道 → 339 条 hit@3 **43 → 303 (89.6%)**；注入层 6 条不变量；grade 在场重排被证伪。**防护**：`.gitignore` 新增 41 行（backups 349MB / tmp 产物 / 隐私 `profile.json`）。**清理**：431 个一次性脚本、289 个已删文件、151 个旧 graph 快照。文档：docs 压缩落库（31 份）+ 三篇 RAG 审查 |
 
 ---
 
