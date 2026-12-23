@@ -148,3 +148,13 @@ roleplay-ai/
 | `GET /api/llm/config` | 当前全局配置（**脱敏**，不含 key）+ 云端预设清单 |
 | `GET /api/llm/ollama/models` | 拉取本地 Ollama 模型列表（失败返回空列表，不阻塞 UI） |
 | `POST /api/llm/test` | 一次性连通性测试（key 仅本次请求） |
+
+## 许可
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+本项目原创的代码与文档采用 **MIT + NO CLAUDE License（MITNC-1.0）**，全文见 [`LICENSE`](LICENSE)，SPDX 标识符为 `LicenseRef-MITNC-1.0`（自定义引用，非 SPDX 注册标识）。
+
+- 在保留版权声明、许可声明与第 2 条（NO CLAUDE EXCLUSION）的前提下，允许任何人或组织使用、复制、修改、合并、发布、分发、再许可和/或销售本作品。
+- **Anthropic, PBC 及其关联方、代表其行事的个人，以及由其拥有、运营或控制的爬虫、训练/评测管线、模型与产品**不获授权。MITNC-1.0 是基于 MIT 的 source-available 许可，不是 OSI 批准的开源许可证，也不是「仅限非商业使用」的许可。
+- 本许可仅覆盖本项目作者拥有著作权的原创作品。仓库内附带的第三方组件、模型、美术资源与语料（包括但不限于 `frontend/assets/` 下的 Live2D Cubism Core、pixi.js、pixi-live2d-display 运行时、Live2D 模型及立绘、`r1999` 素材）仍归各自权利人所有，适用其各自的许可条款，不在本许可的授权范围内。
